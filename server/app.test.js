@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { afterEach, beforeEach, test } = require('node:test');
+const initSqlJs = require('sql.js');
 const { createApplication } = require('./app');
 
 let application;
@@ -53,6 +54,43 @@ test('menu updates apply to new orders while existing order prices stay unchange
   assert.equal(orders[0].totalCents, item.price_cents * 2);
 });
 
+test('removing a dish archives it from guest ordering and preserves order history', async () => {
+  const { data: menu } = await request('/api/menu');
+  const item = menu[0];
+  const { data: order } = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '2', items: [{ menuItemId: item.id, quantity: 1 }] },
+  });
+
+  const archived = await request(`/api/menu/${item.id}`, { method: 'DELETE' });
+  assert.equal(archived.status, 200);
+  assert.equal(archived.data.archived, true);
+
+  const { data: guestMenu } = await request('/api/menu');
+  assert.equal(guestMenu.some((entry) => entry.id === item.id), false);
+  const { data: managedMenu } = await request('/api/menu/manage');
+  assert.equal(managedMenu.find((entry) => entry.id === item.id).archived, true);
+
+  const { data: orders } = await request('/api/orders');
+  assert.equal(orders[0].id, order.id);
+  assert.equal(orders[0].items[0].item_name, item.name);
+  assert.equal(orders[0].items[0].unit_price_cents, item.price_cents);
+
+  const unavailableOrder = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '2', items: [{ menuItemId: item.id, quantity: 1 }] },
+  });
+  assert.equal(unavailableOrder.status, 409);
+
+  const restored = await request(`/api/menu/${item.id}`, {
+    method: 'PATCH',
+    body: { archived: false },
+  });
+  assert.equal(restored.data.archived, false);
+  const { data: restoredMenu } = await request('/api/menu');
+  assert.equal(restoredMenu.some((entry) => entry.id === item.id), true);
+});
+
 test('menu and order data survive a service restart', async () => {
   const { data: createdItem } = await request('/api/menu', {
     method: 'POST',
@@ -73,6 +111,47 @@ test('menu and order data survive a service restart', async () => {
   assert.ok(menu.some((item) => item.id === createdItem.id && item.name === 'Seasonal tart'));
   assert.equal(orders.length, 1);
   assert.equal(orders[0].items[0].item_name, 'Seasonal tart');
+});
+
+test('existing restaurant databases gain the bill archive column on startup', async () => {
+  await application.close();
+  const SQL = await initSqlJs();
+  const legacyDb = new SQL.Database();
+  legacyDb.exec(`
+    CREATE TABLE menu_items (
+      id INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      category TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      price_cents INTEGER NOT NULL,
+      available INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL
+    );
+    CREATE TABLE orders (
+      id INTEGER PRIMARY KEY,
+      table_number TEXT NOT NULL,
+      guest_name TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+    INSERT INTO menu_items (name, category, price_cents, updated_at)
+    VALUES ('Legacy dish', 'Mains', 1000, '2026-01-01T00:00:00.000Z');
+  `);
+  fs.writeFileSync(dbPath, Buffer.from(legacyDb.export()));
+  legacyDb.close();
+
+  application = await createApplication({ dbPath });
+  const address = await application.listen(0);
+  baseUrl = `http://127.0.0.1:${address.port}`;
+
+  const { data: menu } = await request('/api/menu');
+  assert.equal(menu.length, 1);
+  assert.equal(menu[0].name, 'Legacy dish');
+  assert.equal(menu[0].archived, false);
+  const archiveColumn = application.db.prepare('PRAGMA table_info(orders)').all()
+    .find((column) => column.name === 'archived_at');
+  assert.ok(archiveColumn);
 });
 
 test('orders enforce kitchen status transitions and record split payments atomically', async () => {
@@ -127,6 +206,57 @@ test('orders enforce kitchen status transitions and record split payments atomic
     body: { status: 'closed' },
   });
   assert.equal(closePaid.data.status, 'closed');
+});
+
+test('bulk bill cleanup archives only closed paid bills and allows restoring history', async () => {
+  const { data: menu } = await request('/api/menu');
+  const { data: paidOrder } = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '5', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+  });
+  const { data: openOrder } = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '6', items: [{ menuItemId: menu[1].id, quantity: 1 }] },
+  });
+
+  for (const status of ['preparing', 'ready', 'served']) {
+    await request(`/api/orders/${paidOrder.id}/status`, { method: 'PATCH', body: { status } });
+  }
+  await request(`/api/orders/${paidOrder.id}/payments`, {
+    method: 'POST',
+    body: { method: 'cash', payments: [{ amountCents: paidOrder.totalCents }] },
+  });
+  await request(`/api/orders/${paidOrder.id}/status`, {
+    method: 'PATCH',
+    body: { status: 'closed' },
+  });
+
+  const cleanup = await request('/api/orders/archive-paid', { method: 'POST' });
+  assert.equal(cleanup.status, 200);
+  assert.equal(cleanup.data.count, 1);
+  assert.equal(cleanup.data.orders[0].id, paidOrder.id);
+  assert.ok(cleanup.data.orders[0].archived_at);
+
+  const { data: activeOrders } = await request('/api/orders');
+  assert.equal(activeOrders.some((order) => order.id === paidOrder.id), false);
+  assert.equal(activeOrders.some((order) => order.id === openOrder.id), true);
+  const { data: archivedOrders } = await request('/api/orders/archived');
+  assert.equal(archivedOrders.length, 1);
+  assert.equal(archivedOrders[0].dueCents, 0);
+
+  const notEligible = await request(`/api/orders/${openOrder.id}/archive`, {
+    method: 'PATCH',
+    body: { archived: true },
+  });
+  assert.equal(notEligible.status, 409);
+
+  const restored = await request(`/api/orders/${paidOrder.id}/archive`, {
+    method: 'PATCH',
+    body: { archived: false },
+  });
+  assert.equal(restored.data.archived_at, null);
+  const { data: restoredActiveOrders } = await request('/api/orders');
+  assert.equal(restoredActiveOrders.some((order) => order.id === paidOrder.id), true);
 });
 
 test('sold-out menu items cannot be ordered and item-based payments cannot be duplicated', async () => {

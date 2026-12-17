@@ -20,12 +20,20 @@ async function request(path, options = {}) {
 
 export const api = {
   getMenu: () => request('/menu'),
+  getManageMenu: () => request('/menu/manage'),
   createMenuItem: (item) => request('/menu', { method: 'POST', body: JSON.stringify(item) }),
   updateMenuItem: (id, changes) => request(`/menu/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(changes),
   }),
+  archiveMenuItem: (id) => request(`/menu/${id}`, { method: 'DELETE' }),
   getOrders: () => request('/orders'),
+  getArchivedOrders: () => request('/orders/archived'),
+  archivePaidOrders: () => request('/orders/archive-paid', { method: 'POST' }),
+  updateOrderArchive: (id, archived) => request(`/orders/${id}/archive`, {
+    method: 'PATCH',
+    body: JSON.stringify({ archived }),
+  }),
   createOrder: (order) => request('/orders', { method: 'POST', body: JSON.stringify(order) }),
   updateOrderStatus: (id, status) => request(`/orders/${id}/status`, {
     method: 'PATCH',

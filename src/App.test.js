@@ -4,8 +4,14 @@ import App from './App';
 jest.mock('./services/api', () => ({
   api: {
     getMenu: jest.fn(),
+    getManageMenu: jest.fn(),
     getOrders: jest.fn(),
+    getArchivedOrders: jest.fn(),
     createOrder: jest.fn(),
+    archiveMenuItem: jest.fn(),
+    archivePaidOrders: jest.fn(),
+    updateMenuItem: jest.fn(),
+    updateOrderArchive: jest.fn(),
   },
   socket: {
     connected: true,
@@ -24,15 +30,19 @@ beforeEach(() => {
     socketHandlers[event] = handler;
   });
   socket.off.mockReset();
-  api.getMenu.mockResolvedValue([{
+  const menuItem = {
     id: 1,
     name: 'Roasted tomato soup',
     category: 'Starters',
     description: 'Tomato, basil, sourdough',
     price_cents: 850,
     available: true,
-  }]);
+    archived: false,
+  };
+  api.getMenu.mockResolvedValue([menuItem]);
+  api.getManageMenu.mockResolvedValue([menuItem]);
   api.getOrders.mockResolvedValue([]);
+  api.getArchivedOrders.mockResolvedValue([]);
   const createdOrder = {
     id: 17,
     table_number: '4',
@@ -48,6 +58,10 @@ beforeEach(() => {
     socketHandlers['order:updated'](createdOrder);
     return createdOrder;
   });
+  api.archiveMenuItem.mockImplementation(async () => ({ ...menuItem, archived: true }));
+  api.archivePaidOrders.mockResolvedValue({ count: 0, orders: [] });
+  api.updateMenuItem.mockImplementation(async (_id, changes) => ({ ...menuItem, ...changes }));
+  api.updateOrderArchive.mockImplementation(async (_id, archived) => ({ archived_at: archived ? '2026-01-01' : null }));
 });
 
 test('guests can add a menu item and send the order to the kitchen', async () => {
@@ -64,4 +78,80 @@ test('guests can add a menu item and send the order to the kitchen', async () =>
   }));
   expect(await screen.findByText('Order #17: New order')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Kitchen 1' })).toBeInTheDocument();
+});
+
+test('staff can remove a dish from the guest menu and restore it from the archive', async () => {
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Menu management' }));
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove Roasted tomato soup from the menu' }));
+  await waitFor(() => expect(api.archiveMenuItem).toHaveBeenCalledWith(1));
+  expect(await screen.findByText(/Archived/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+  await waitFor(() => expect(api.updateMenuItem).toHaveBeenCalledWith(1, { archived: false }));
+  await waitFor(() => expect(screen.queryByText(/Archived/)).not.toBeInTheDocument());
+  expect(screen.getByRole('button', { name: 'Remove Roasted tomato soup from the menu' })).toBeInTheDocument();
+});
+
+test('menu and bill management are separate views', async () => {
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: /Bill management/ }));
+  expect(await screen.findByRole('heading', { name: 'Bill management' })).toBeInTheDocument();
+  expect(screen.getByText('No open bills right now.')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Menu management' }));
+  expect(await screen.findByRole('heading', { name: 'Menu management' })).toBeInTheDocument();
+  expect(screen.queryByText('No open bills right now.')).not.toBeInTheDocument();
+});
+
+test('bill management has separate open and archive sub-tabs', async () => {
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: /Bill management/ }));
+
+  expect(screen.getByRole('tab', { name: /Open Bills/ })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByText('No open bills right now.')).toBeInTheDocument();
+  expect(screen.queryByText('Paid bills ready to archive')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('tab', { name: /Archive bills/ }));
+  expect(await screen.findByText('Paid bills ready to archive')).toBeInTheDocument();
+  expect(screen.getByText('Archived bill history')).toBeInTheDocument();
+  expect(screen.queryByText('No open bills right now.')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('tab', { name: /Open Bills/ }));
+  expect(screen.getByText('No open bills right now.')).toBeInTheDocument();
+});
+
+test('staff can archive paid bills and restore them from bill history', async () => {
+  const paidBill = {
+    id: 44,
+    table_number: '4',
+    status: 'closed',
+    archived_at: null,
+    created_at: '2026-12-17T10:00:00.000Z',
+    totalCents: 1200,
+    paidCents: 1200,
+    dueCents: 0,
+    items: [],
+    payments: [],
+  };
+  const archivedBill = { ...paidBill, archived_at: '2026-12-17T11:00:00.000Z' };
+  api.getOrders.mockResolvedValue([paidBill]);
+  api.archivePaidOrders.mockResolvedValue({ count: 1, orders: [archivedBill] });
+  api.updateOrderArchive.mockResolvedValue(paidBill);
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: /Bill management/ }));
+  fireEvent.click(screen.getByRole('tab', { name: /Archive bills/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Archive all (1)' }));
+
+  await waitFor(() => {
+    expect(api.archivePaidOrders).toHaveBeenCalled();
+    expect(screen.getByText(/Bill #44/)).toBeInTheDocument();
+    expect(screen.getByText(/1 archived bills/)).toBeInTheDocument();
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
+  await waitFor(() => expect(api.updateOrderArchive).toHaveBeenCalledWith(44, false));
+  expect(await screen.findByRole('button', { name: 'Archive all (1)' })).toBeInTheDocument();
 });

@@ -28,11 +28,13 @@ To use a different API origin for the frontend, set `REACT_APP_API_URL`. To use 
 
 ## Included workflows
 
-- Update menu item names, categories, descriptions, prices, and availability; add dishes as the menu changes.
+- Update menu item names, categories, descriptions, prices, and availability; add dishes as the menu changes; archive and restore dishes without removing past order history.
 - Submit guest orders with a table number and optional name.
 - Send orders and status changes to connected kitchen displays in real time.
+- Manage dishes and open bills in separate staff tabs, with Open Bills and Archive bills sub-tabs for bill management.
 - Advance orders through submitted, preparing, ready, served, and closed states.
 - Record a full payment, custom amount, equal split, or selected-item payment.
+- Archive closed, fully paid bills in bulk while retaining a restorable history.
 - Preserve the menu item name and price as they were when an order was submitted.
 - Persist menu, order, and payment records in SQLite.
 

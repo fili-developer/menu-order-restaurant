@@ -19,7 +19,8 @@ function upsertOrder(orders, updatedOrder) {
 
 function sortMenu(items) {
   return [...items].sort((a, b) => (
-    (categoryOrder[a.category] ?? 4) - (categoryOrder[b.category] ?? 4)
+    Number(Boolean(a.archived)) - Number(Boolean(b.archived))
+    || (categoryOrder[a.category] ?? 4) - (categoryOrder[b.category] ?? 4)
     || a.name.localeCompare(b.name)
   ));
 }
@@ -27,7 +28,9 @@ function sortMenu(items) {
 function App() {
   const [view, setView] = useState('order');
   const [menu, setMenu] = useState([]);
+  const [managedMenu, setManagedMenu] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [archivedOrders, setArchivedOrders] = useState([]);
   const [cart, setCart] = useState([]);
   const [tableNumber, setTableNumber] = useState('1');
   const [guestName, setGuestName] = useState('');
@@ -49,9 +52,16 @@ function App() {
   const cartTotal = cart.reduce((total, item) => total + item.priceCents * item.quantity, 0);
 
   const refresh = useCallback(async () => {
-    const [nextMenu, nextOrders] = await Promise.all([api.getMenu(), api.getOrders()]);
+    const [nextMenu, nextManagedMenu, nextOrders, nextArchivedOrders] = await Promise.all([
+      api.getMenu(),
+      api.getManageMenu(),
+      api.getOrders(),
+      api.getArchivedOrders(),
+    ]);
     setMenu(sortMenu(nextMenu));
+    setManagedMenu(sortMenu(nextManagedMenu));
     setOrders(nextOrders);
+    setArchivedOrders(nextArchivedOrders);
   }, []);
 
   useEffect(() => {
@@ -60,12 +70,18 @@ function App() {
       .finally(() => setLoading(false));
 
     const onOrderUpdated = (updatedOrder) => {
-      setOrders((current) => upsertOrder(current, updatedOrder));
+      if (updatedOrder.archived_at) {
+        setOrders((current) => current.filter((order) => order.id !== updatedOrder.id));
+        setArchivedOrders((current) => upsertOrder(current, updatedOrder));
+      } else {
+        setOrders((current) => upsertOrder(current, updatedOrder));
+        setArchivedOrders((current) => current.filter((order) => order.id !== updatedOrder.id));
+      }
       if (updatedOrder.id === activeOrderId && updatedOrder.status === 'ready') {
         setNotice(`Your order for table ${updatedOrder.table_number} is ready.`);
       }
     };
-    const onMenuUpdated = () => api.getMenu().then((items) => setMenu(sortMenu(items))).catch((requestError) => setError(requestError.message));
+    const onMenuUpdated = () => refresh().catch((requestError) => setError(requestError.message));
     const onConnect = () => {
       setRealtimeConnected(true);
       refresh().catch((requestError) => setError(requestError.message));
@@ -150,10 +166,57 @@ function App() {
     }
   }
 
+  async function archiveOrder(order, archived) {
+    try {
+      const updated = await api.updateOrderArchive(order.id, archived);
+      if (archived) {
+        setOrders((current) => current.filter((entry) => entry.id !== updated.id));
+        setArchivedOrders((current) => upsertOrder(current, updated));
+      } else {
+        setOrders((current) => upsertOrder(current, updated));
+        setArchivedOrders((current) => current.filter((entry) => entry.id !== updated.id));
+      }
+      setError('');
+      setNotice(archived ? `Bill #${order.id} archived.` : `Bill #${order.id} restored.`);
+    } catch (requestError) {
+      showError(requestError.message);
+    }
+  }
+
+  async function archivePaidOrders() {
+    try {
+      const result = await api.archivePaidOrders();
+      const archivedIds = new Set(result.orders.map((order) => order.id));
+      setOrders((current) => current.filter((order) => !archivedIds.has(order.id)));
+      setArchivedOrders((current) => [
+        ...result.orders,
+        ...current.filter((order) => !archivedIds.has(order.id)),
+      ]);
+      setError('');
+      setNotice(result.count === 1 ? 'Archived 1 paid bill.' : `Archived ${result.count} paid bills.`);
+    } catch (requestError) {
+      showError(requestError.message);
+    }
+  }
+
   async function updateMenuItem(item, changes) {
     try {
       const updated = await api.updateMenuItem(item.id, changes);
-      setMenu((current) => sortMenu(current.map((entry) => entry.id === updated.id ? updated : entry)));
+      setMenu((current) => sortMenu(updated.archived
+        ? current.filter((entry) => entry.id !== updated.id)
+        : [...current.filter((entry) => entry.id !== updated.id), updated]));
+      setManagedMenu((current) => sortMenu(current.map((entry) => entry.id === updated.id ? updated : entry)));
+      setError('');
+    } catch (requestError) {
+      showError(requestError.message);
+    }
+  }
+
+  async function archiveMenuItem(item) {
+    try {
+      const archived = await api.archiveMenuItem(item.id);
+      setMenu((current) => current.filter((entry) => entry.id !== archived.id));
+      setManagedMenu((current) => sortMenu(current.map((entry) => entry.id === archived.id ? archived : entry)));
       setError('');
     } catch (requestError) {
       showError(requestError.message);
@@ -163,6 +226,7 @@ function App() {
   async function createMenuItem(item) {
     const created = await api.createMenuItem(item);
     setMenu((current) => sortMenu([...current, created]));
+    setManagedMenu((current) => sortMenu([...current, created]));
   }
 
   return (
@@ -188,7 +252,8 @@ function App() {
         <nav className="view-tabs" aria-label="Restaurant views">
           <button className={view === 'order' ? 'active' : ''} onClick={() => setView('order')}>Order menu</button>
           <button className={view === 'kitchen' ? 'active' : ''} onClick={() => setView('kitchen')}>Kitchen <span className="tab-count">{orders.filter((order) => ['submitted', 'preparing'].includes(order.status)).length}</span></button>
-          <button className={view === 'manage' ? 'active' : ''} onClick={() => setView('manage')}>Menu & bills</button>
+          <button className={view === 'menu' ? 'active' : ''} onClick={() => setView('menu')}>Menu management</button>
+          <button className={view === 'bills' ? 'active' : ''} onClick={() => setView('bills')}>Bill management <span className="tab-count">{orders.filter((order) => !['closed', 'cancelled'].includes(order.status)).length}</span></button>
         </nav>
 
         {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss error">×</button></div>}
@@ -263,13 +328,22 @@ function App() {
               <KitchenView orders={orders} onStatusChange={updateOrderStatus} />
             )}
 
-            {view === 'manage' && (
-              <ManageView
-                menu={menu}
-                orders={orders}
+            {view === 'menu' && (
+              <MenuManagementView
+                menu={managedMenu}
                 onMenuUpdate={updateMenuItem}
                 onMenuCreate={createMenuItem}
+                onMenuArchive={archiveMenuItem}
+              />
+            )}
+
+            {view === 'bills' && (
+              <BillManagementView
+                orders={orders}
+                archivedOrders={archivedOrders}
                 onOrderStatusChange={updateOrderStatus}
+                onArchiveOrder={archiveOrder}
+                onArchivePaidOrders={archivePaidOrders}
                 onPayment={(orderId, payload) => api.recordPayments(orderId, payload).then(({ order }) => {
                   setOrders((current) => upsertOrder(current, order));
                   setError('');
@@ -315,11 +389,10 @@ function KitchenView({ orders, onStatusChange }) {
   );
 }
 
-function ManageView({ menu, orders, onMenuUpdate, onMenuCreate, onOrderStatusChange, onPayment, onError }) {
+function MenuManagementView({ menu, onMenuUpdate, onMenuCreate, onMenuArchive }) {
   const [newItem, setNewItem] = useState({ name: '', category: 'Mains', description: '', price: '' });
   const [formError, setFormError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
-  const activeOrders = orders.filter((order) => !['closed', 'cancelled'].includes(order.status));
 
   async function submitNewItem(event) {
     event.preventDefault();
@@ -345,12 +418,11 @@ function ManageView({ menu, orders, onMenuUpdate, onMenuCreate, onOrderStatusCha
   return (
     <section className="workspace manage-workspace">
       <div className="section-title">
-        <div><p className="eyebrow">STAFF WORKSPACE</p><h2>Menu & bills</h2></div>
-        <span className="item-count">{activeOrders.length} open bills</span>
+        <div><p className="eyebrow">STAFF WORKSPACE</p><h2>Menu management</h2></div>
+        <span className="item-count">{menu.filter((item) => !item.archived).length} active dishes</span>
       </div>
-      <div className="manage-grid">
-        <section className="manage-panel">
-          <div className="panel-heading"><div><h3>Today&apos;s menu</h3><p>Changes are visible to guests right away.</p></div><button className="secondary-button" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? 'Close' : '＋ Add dish'}</button></div>
+      <section className="manage-panel menu-management-panel">
+          <div className="panel-heading"><div><h3>Today&apos;s menu</h3><p>Changes are visible to guests right away. Removed dishes are archived for order history.</p></div><button className="secondary-button" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? 'Close' : '＋ Add dish'}</button></div>
           {menuOpen && (
             <form className="add-item-form" onSubmit={submitNewItem}>
               <label>Dish name<input value={newItem.name} onChange={(event) => setNewItem({ ...newItem, name: event.target.value })} maxLength={80} required /></label>
@@ -362,10 +434,70 @@ function ManageView({ menu, orders, onMenuUpdate, onMenuCreate, onOrderStatusCha
             </form>
           )}
           <div className="admin-menu-list">
-            {menu.map((item) => <MenuAdminRow item={item} key={item.id} onUpdate={onMenuUpdate} />)}
+            {menu.map((item) => <MenuAdminRow item={item} key={item.id} onUpdate={onMenuUpdate} onArchive={onMenuArchive} />)}
           </div>
-        </section>
-        <section className="manage-panel bills-panel">
+      </section>
+    </section>
+  );
+}
+
+function BillManagementView({
+  orders,
+  archivedOrders,
+  onOrderStatusChange,
+  onArchiveOrder,
+  onArchivePaidOrders,
+  onPayment,
+  onError,
+}) {
+  const activeOrders = orders.filter((order) => !['closed', 'cancelled'].includes(order.status));
+  const paidClosedOrders = orders.filter((order) => order.status === 'closed' && order.dueCents === 0);
+  const [billTab, setBillTab] = useState('open');
+  const [archivingAll, setArchivingAll] = useState(false);
+  const [pendingArchiveId, setPendingArchiveId] = useState(null);
+
+  async function archiveAllPaidOrders() {
+    setArchivingAll(true);
+    await onArchivePaidOrders();
+    setArchivingAll(false);
+  }
+
+  async function setOrderArchived(order, archived) {
+    setPendingArchiveId(order.id);
+    await onArchiveOrder(order, archived);
+    setPendingArchiveId(null);
+  }
+
+  return (
+    <section className="workspace manage-workspace">
+      <div className="section-title">
+        <div><p className="eyebrow">STAFF WORKSPACE</p><h2>Bill management</h2></div>
+        <span className="item-count">{activeOrders.length} open bills</span>
+      </div>
+      <div className="bill-subtabs" role="tablist" aria-label="Bill management sections">
+        <button
+          id="bill-tab-open"
+          className={billTab === 'open' ? 'active' : ''}
+          role="tab"
+          aria-selected={billTab === 'open'}
+          aria-controls="bill-panel-open"
+          onClick={() => setBillTab('open')}
+        >
+          Open Bills <span className="tab-count">{activeOrders.length}</span>
+        </button>
+        <button
+          id="bill-tab-archive"
+          className={billTab === 'archive' ? 'active' : ''}
+          role="tab"
+          aria-selected={billTab === 'archive'}
+          aria-controls="bill-panel-archive"
+          onClick={() => setBillTab('archive')}
+        >
+          Archive bills <span className="tab-count">{paidClosedOrders.length + archivedOrders.length}</span>
+        </button>
+      </div>
+      {billTab === 'open' ? (
+        <section id="bill-panel-open" className="manage-panel bills-panel" role="tabpanel" aria-labelledby="bill-tab-open">
           <div className="panel-heading"><div><h3>Open bills</h3><p>Record payments taken at the table or terminal.</p></div></div>
           {activeOrders.length === 0 ? <div className="empty-panel">No open bills right now.</div> : (
             <div className="bill-list">
@@ -374,14 +506,75 @@ function ManageView({ menu, orders, onMenuUpdate, onMenuCreate, onOrderStatusCha
               ))}
             </div>
           )}
-          <p className="fine-print bill-disclaimer">Payments are recorded here after being taken outside this app. No card is charged.</p>
+          <p className="fine-print bill-disclaimer">Payments are recorded here after being taken at the table or terminal. No card is charged.</p>
         </section>
-      </div>
+      ) : (
+        <div id="bill-panel-archive" role="tabpanel" aria-labelledby="bill-tab-archive">
+          <section className="manage-panel bill-cleanup-panel">
+            <div className="panel-heading">
+              <div><h3>Paid bills ready to archive</h3><p>Only closed, fully paid bills can be archived. Archived bills remain available below.</p></div>
+              <button
+                className="secondary-button"
+                disabled={archivingAll || paidClosedOrders.length === 0}
+                onClick={archiveAllPaidOrders}
+              >
+                {archivingAll ? 'Archiving…' : `Archive all (${paidClosedOrders.length})`}
+              </button>
+            </div>
+            {paidClosedOrders.length === 0 ? (
+              <div className="empty-panel">No closed, fully paid bills to archive.</div>
+            ) : (
+              <div className="archived-bill-list">
+                {paidClosedOrders.map((order) => (
+                  <BillHistoryRow
+                    key={order.id}
+                    order={order}
+                    actionLabel="Archive"
+                    busy={pendingArchiveId === order.id}
+                    onAction={() => setOrderArchived(order, true)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+          <section className="manage-panel archived-bills-panel">
+            <div className="panel-heading"><div><h3>Archived bill history</h3><p>{archivedOrders.length} archived bills · records are retained</p></div></div>
+            {archivedOrders.length === 0 ? (
+              <div className="empty-panel">Archived bills will appear here.</div>
+            ) : (
+              <div className="archived-bill-list">
+                {archivedOrders.map((order) => (
+                  <BillHistoryRow
+                    key={order.id}
+                    order={order}
+                    actionLabel="Restore"
+                    busy={pendingArchiveId === order.id}
+                    onAction={() => setOrderArchived(order, false)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
     </section>
   );
 }
 
-function MenuAdminRow({ item, onUpdate }) {
+function BillHistoryRow({ order, actionLabel, busy, onAction }) {
+  return (
+    <div className="archived-bill-row">
+      <div>
+        <strong>Table {order.table_number} · Bill #{order.id}</strong>
+        <span>Order from {new Date(order.created_at).toLocaleDateString()}</span>
+      </div>
+      <strong>{formatMoney(order.totalCents)}</strong>
+      <button className="secondary-button" disabled={busy} onClick={onAction}>{busy ? 'Saving…' : actionLabel}</button>
+    </div>
+  );
+}
+
+function MenuAdminRow({ item, onUpdate, onArchive }) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({
     name: item.name,
@@ -416,11 +609,18 @@ function MenuAdminRow({ item, onUpdate }) {
   }
 
   return (
-    <div className={`admin-menu-row ${item.available ? '' : 'unavailable'}`}>
-      <div className="admin-menu-info"><strong>{item.name}</strong><span>{item.category} · {formatMoney(item.price_cents)}</span></div>
+    <div className={`admin-menu-row ${item.available ? '' : 'unavailable'} ${item.archived ? 'archived' : ''}`}>
+      <div className="admin-menu-info"><strong>{item.name}</strong><span>{item.category} · {formatMoney(item.price_cents)}{item.archived ? ' · Archived' : ''}</span></div>
       <div className="admin-menu-actions">
-        <button className="text-button" onClick={() => setEditing(true)}>Edit</button>
-        <button className={`availability-toggle ${item.available ? 'available' : ''}`} onClick={() => onUpdate(item, { available: !item.available })}>{item.available ? 'Available' : 'Sold out'}</button>
+        {item.archived ? (
+          <button className="secondary-button" onClick={() => onUpdate(item, { archived: false })}>Restore</button>
+        ) : (
+          <>
+            <button className="text-button" onClick={() => setEditing(true)}>Edit</button>
+            <button className={`availability-toggle ${item.available ? 'available' : ''}`} onClick={() => onUpdate(item, { available: !item.available })}>{item.available ? 'Available' : 'Sold out'}</button>
+            <button className="archive-button" aria-label={`Remove ${item.name} from the menu`} onClick={() => onArchive(item)}>Remove</button>
+          </>
+        )}
       </div>
     </div>
   );

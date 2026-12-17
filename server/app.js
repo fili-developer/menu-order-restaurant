@@ -111,6 +111,7 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
       description TEXT NOT NULL DEFAULT '',
       price_cents INTEGER NOT NULL CHECK (price_cents > 0),
       available INTEGER NOT NULL DEFAULT 1,
+      archived INTEGER NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL
     );
     CREATE TABLE IF NOT EXISTS orders (
@@ -119,7 +120,8 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
       guest_name TEXT NOT NULL DEFAULT '',
       status TEXT NOT NULL,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      archived_at TEXT
     );
     CREATE TABLE IF NOT EXISTS order_items (
       id INTEGER PRIMARY KEY,
@@ -144,6 +146,14 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
       PRIMARY KEY (payment_id, order_item_id)
     );
   `);
+  const menuColumns = db.prepare('PRAGMA table_info(menu_items)').all();
+  if (!menuColumns.some((column) => column.name === 'archived')) {
+    db.exec('ALTER TABLE menu_items ADD COLUMN archived INTEGER NOT NULL DEFAULT 0');
+  }
+  const orderColumns = db.prepare('PRAGMA table_info(orders)').all();
+  if (!orderColumns.some((column) => column.name === 'archived_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN archived_at TEXT');
+  }
 
   const menuCount = db.prepare('SELECT COUNT(*) AS count FROM menu_items').get().count;
   if (menuCount === 0) {
@@ -172,7 +182,7 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
       res.setHeader('Access-Control-Allow-Origin', origin);
       res.setHeader('Vary', 'Origin');
     }
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,OPTIONS');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PATCH,DELETE,OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     if (req.method === 'OPTIONS') return res.sendStatus(204);
     next();
@@ -195,8 +205,11 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
     return { ...order, items, payments, totalCents, paidCents, dueCents: totalCents - paidCents };
   }
 
-  function allOrders() {
-    return db.prepare('SELECT id FROM orders ORDER BY created_at DESC, id DESC')
+  function allOrders(archived = false) {
+    const query = archived
+      ? 'SELECT id FROM orders WHERE archived_at IS NOT NULL ORDER BY created_at DESC, id DESC'
+      : 'SELECT id FROM orders WHERE archived_at IS NULL ORDER BY created_at DESC, id DESC';
+    return db.prepare(query)
       .all()
       .map(({ id }) => getOrder(id));
   }
@@ -208,8 +221,14 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
   app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
 
   app.get('/api/menu', (_req, res) => {
-    const items = db.prepare('SELECT * FROM menu_items ORDER BY category, name').all()
-      .map((item) => ({ ...item, available: Boolean(item.available) }));
+    const items = db.prepare('SELECT * FROM menu_items WHERE archived = 0 ORDER BY category, name').all()
+      .map((item) => ({ ...item, available: Boolean(item.available), archived: Boolean(item.archived) }));
+    res.json(items);
+  });
+
+  app.get('/api/menu/manage', (_req, res) => {
+    const items = db.prepare('SELECT * FROM menu_items ORDER BY archived, category, name').all()
+      .map((item) => ({ ...item, available: Boolean(item.available), archived: Boolean(item.archived) }));
     res.json(items);
   });
 
@@ -227,7 +246,7 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
     `).run(name.trim(), category.trim(), description.trim(), priceCents, new Date().toISOString());
     const item = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(result.lastInsertRowid);
     io.emit('menu:updated');
-    res.status(201).json({ ...item, available: Boolean(item.available) });
+    res.status(201).json({ ...item, available: Boolean(item.available), archived: Boolean(item.archived) });
   });
 
   app.patch('/api/menu/:id', (req, res) => {
@@ -242,26 +261,77 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
       description: changes.description ?? current.description,
       priceCents: changes.priceCents ?? current.price_cents,
       available: changes.available ?? Boolean(current.available),
+      archived: changes.archived ?? Boolean(current.archived),
     };
     if (typeof next.name !== 'string' || !next.name.trim()
       || typeof next.category !== 'string' || !next.category.trim()
       || typeof next.description !== 'string'
       || !Number.isSafeInteger(next.priceCents) || next.priceCents <= 0
-      || typeof next.available !== 'boolean') {
+      || typeof next.available !== 'boolean'
+      || typeof next.archived !== 'boolean') {
       return sendError(res, 400, 'Menu item fields are invalid.');
     }
     db.prepare(`
       UPDATE menu_items
-      SET name = ?, category = ?, description = ?, price_cents = ?, available = ?, updated_at = ?
+      SET name = ?, category = ?, description = ?, price_cents = ?, available = ?, archived = ?, updated_at = ?
       WHERE id = ?
     `).run(next.name.trim(), next.category.trim(), next.description.trim(),
-      next.priceCents, Number(next.available), new Date().toISOString(), id);
+      next.priceCents, Number(next.available), Number(next.archived), new Date().toISOString(), id);
     const item = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id);
     io.emit('menu:updated');
-    res.json({ ...item, available: Boolean(item.available) });
+    res.json({ ...item, available: Boolean(item.available), archived: Boolean(item.archived) });
+  });
+
+  app.delete('/api/menu/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const item = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id);
+    if (!Number.isSafeInteger(id) || !item) return sendError(res, 404, 'Menu item not found.');
+    db.prepare('UPDATE menu_items SET archived = 1, updated_at = ? WHERE id = ?')
+      .run(new Date().toISOString(), id);
+    const archivedItem = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id);
+    io.emit('menu:updated');
+    res.json({ ...archivedItem, available: Boolean(archivedItem.available), archived: true });
   });
 
   app.get('/api/orders', (_req, res) => res.json(allOrders()));
+
+  app.get('/api/orders/archived', (_req, res) => res.json(allOrders(true)));
+
+  app.post('/api/orders/archive-paid', (_req, res) => {
+    const eligibleOrders = allOrders().filter((order) => order.status === 'closed' && order.dueCents === 0);
+    if (eligibleOrders.length === 0) return res.json({ count: 0, orders: [] });
+
+    const archivedAt = new Date().toISOString();
+    const updateArchive = db.prepare(`
+      UPDATE orders SET archived_at = ?, updated_at = ?
+      WHERE id = ? AND status = 'closed' AND archived_at IS NULL
+    `);
+    const archiveOrders = db.transaction(() => {
+      for (const order of eligibleOrders) updateArchive.run(archivedAt, archivedAt, order.id);
+    });
+    archiveOrders();
+    const archivedOrders = eligibleOrders.map((order) => getOrder(order.id));
+    for (const order of archivedOrders) io.emit('order:updated', order);
+    res.json({ count: archivedOrders.length, orders: archivedOrders });
+  });
+
+  app.patch('/api/orders/:id/archive', (req, res) => {
+    const id = Number(req.params.id);
+    const order = getOrder(id);
+    if (!order) return sendError(res, 404, 'Order not found.');
+    const { archived } = req.body || {};
+    if (typeof archived !== 'boolean') return sendError(res, 400, 'Archived must be true or false.');
+    if (archived && (order.status !== 'closed' || order.dueCents !== 0)) {
+      return sendError(res, 409, 'Only closed, fully paid bills can be archived.');
+    }
+
+    const archivedAt = archived ? (order.archived_at || new Date().toISOString()) : null;
+    db.prepare('UPDATE orders SET archived_at = ?, updated_at = ? WHERE id = ?')
+      .run(archivedAt, new Date().toISOString(), id);
+    const updated = getOrder(id);
+    io.emit('order:updated', updated);
+    res.json(updated);
+  });
 
   app.post('/api/orders', (req, res) => {
     const { tableNumber, guestName = '', items } = req.body || {};
@@ -291,7 +361,7 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
         `);
         for (const requestedItem of items) {
           const menuItem = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(requestedItem.menuItemId);
-          if (!menuItem || !menuItem.available) {
+          if (!menuItem || !menuItem.available || menuItem.archived) {
             throw Object.assign(new Error('One or more selected dishes are no longer available.'), { status: 409 });
           }
           insertOrderItem.run(orderResult.lastInsertRowid, menuItem.id, menuItem.name,
