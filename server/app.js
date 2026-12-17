@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
+const crypto = require('node:crypto');
 const express = require('express');
 const initSqlJs = require('sql.js');
 const { Server } = require('socket.io');
@@ -24,6 +25,21 @@ const transitions = {
   closed: [],
   cancelled: [],
 };
+const manageableTabs = ['Kitchen', 'Menu management', 'Bill management', 'Manage roles'];
+const passwordHashLength = 64;
+
+function hashPassword(password, salt) {
+  return crypto.scryptSync(password, salt, passwordHashLength).toString('hex');
+}
+
+function publicRole(role) {
+  return {
+    id: role.id,
+    user: role.user,
+    role: role.role,
+    tabs: JSON.parse(role.tabs),
+  };
+}
 
 async function createApplication({ dbPath = process.env.DB_PATH || path.join(__dirname, '..', 'data', 'restaurant.sqlite') } = {}) {
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
@@ -145,6 +161,14 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
       amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
       PRIMARY KEY (payment_id, order_item_id)
     );
+    CREATE TABLE IF NOT EXISTS roles (
+      id INTEGER PRIMARY KEY,
+      user TEXT NOT NULL COLLATE NOCASE UNIQUE,
+      password_hash TEXT NOT NULL,
+      password_salt TEXT NOT NULL,
+      role TEXT NOT NULL,
+      tabs TEXT NOT NULL
+    );
   `);
   const menuColumns = db.prepare('PRAGMA table_info(menu_items)').all();
   if (!menuColumns.some((column) => column.name === 'archived')) {
@@ -218,7 +242,116 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
     return res.status(status).json({ error: message });
   }
 
+  function validateRole(body, current, requirePassword = false) {
+    const user = body.user ?? current?.user;
+    const role = body.role ?? current?.role;
+    const tabs = body.tabs ?? (current ? JSON.parse(current.tabs) : undefined);
+    const password = body.password;
+
+    if (typeof user !== 'string' || !user.trim() || user.trim().length > 80
+      || typeof role !== 'string' || !role.trim() || role.trim().length > 80
+      || !Array.isArray(tabs) || tabs.some((tab) => !manageableTabs.includes(tab))
+      || new Set(tabs).size !== tabs.length
+      || (requirePassword && (typeof password !== 'string' || !password))
+      || (password !== undefined && (typeof password !== 'string' || password.length > 200))) {
+      return null;
+    }
+
+    return {
+      user: user.trim(),
+      role: role.trim(),
+      tabs,
+      password,
+    };
+  }
+
   app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
+
+  app.post('/api/auth/login', (req, res) => {
+    const { user, password } = req.body || {};
+    if (typeof user !== 'string' || typeof password !== 'string') {
+      return sendError(res, 400, 'Enter a user name and password.');
+    }
+    const account = db.prepare('SELECT * FROM roles WHERE user = ?').get(user.trim());
+    if (!account) return sendError(res, 401, 'The user name or password is incorrect.');
+
+    const suppliedHash = Buffer.from(hashPassword(password, account.password_salt), 'hex');
+    const storedHash = Buffer.from(account.password_hash, 'hex');
+    if (suppliedHash.length !== storedHash.length || !crypto.timingSafeEqual(suppliedHash, storedHash)) {
+      return sendError(res, 401, 'The user name or password is incorrect.');
+    }
+    res.json(publicRole(account));
+  });
+
+  app.get('/api/roles', (_req, res) => {
+    const roles = db.prepare('SELECT id, user, role, tabs FROM roles ORDER BY user COLLATE NOCASE').all();
+    res.json(roles.map(publicRole));
+  });
+
+  app.post('/api/roles', (req, res) => {
+    const role = validateRole(req.body || {}, null, true);
+    if (!role) return sendError(res, 400, 'Provide a user, password, role, and valid tabs.');
+    const roleCount = db.prepare('SELECT COUNT(*) AS count FROM roles').get().count;
+    if (roleCount === 0 && !role.tabs.includes('Manage roles')) {
+      return sendError(res, 400, 'The first role must include Manage roles so roles can be administered.');
+    }
+    const passwordSalt = crypto.randomBytes(16).toString('hex');
+    try {
+      const result = db.prepare(`
+        INSERT INTO roles (user, password_hash, password_salt, role, tabs)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(role.user, hashPassword(role.password, passwordSalt), passwordSalt,
+        role.role, JSON.stringify(role.tabs));
+      const created = db.prepare('SELECT id, user, role, tabs FROM roles WHERE id = ?')
+        .get(result.lastInsertRowid);
+      res.status(201).json(publicRole(created));
+    } catch (error) {
+      if (String(error.message).includes('UNIQUE constraint failed')) {
+        return sendError(res, 409, 'A role with that user name already exists.');
+      }
+      throw error;
+    }
+  });
+
+  app.patch('/api/roles/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const current = db.prepare('SELECT * FROM roles WHERE id = ?').get(id);
+    if (!Number.isSafeInteger(id) || !current) return sendError(res, 404, 'Role not found.');
+    const role = validateRole(req.body || {}, current);
+    if (!role) return sendError(res, 400, 'Role fields or tabs are invalid.');
+    const currentTabs = JSON.parse(current.tabs);
+    if (currentTabs.includes('Manage roles') && !role.tabs.includes('Manage roles')) {
+      const managers = db.prepare("SELECT COUNT(*) AS count FROM roles WHERE tabs LIKE '%\"Manage roles\"%'").get().count;
+      if (managers <= 1) return sendError(res, 409, 'At least one role must retain Manage roles access.');
+    }
+
+    const passwordSalt = role.password ? crypto.randomBytes(16).toString('hex') : current.password_salt;
+    const passwordHash = role.password ? hashPassword(role.password, passwordSalt) : current.password_hash;
+    try {
+      db.prepare(`
+        UPDATE roles SET user = ?, password_hash = ?, password_salt = ?, role = ?, tabs = ?
+        WHERE id = ?
+      `).run(role.user, passwordHash, passwordSalt, role.role, JSON.stringify(role.tabs), id);
+    } catch (error) {
+      if (String(error.message).includes('UNIQUE constraint failed')) {
+        return sendError(res, 409, 'A role with that user name already exists.');
+      }
+      throw error;
+    }
+    res.json(publicRole(db.prepare('SELECT id, user, role, tabs FROM roles WHERE id = ?').get(id)));
+  });
+
+  app.delete('/api/roles/:id', (req, res) => {
+    const id = Number(req.params.id);
+    const current = db.prepare('SELECT * FROM roles WHERE id = ?').get(id);
+    if (!Number.isSafeInteger(id) || !current) return sendError(res, 404, 'Role not found.');
+    if (JSON.parse(current.tabs).includes('Manage roles')) {
+      const managers = db.prepare("SELECT COUNT(*) AS count FROM roles WHERE tabs LIKE '%\"Manage roles\"%'").get().count;
+      if (managers <= 1) return sendError(res, 409, 'At least one role must retain Manage roles access.');
+    }
+    db.prepare('DELETE FROM roles WHERE id = ?').run(id);
+    res.json({ id });
+  });
 
   app.get('/api/menu', (_req, res) => {
     const items = db.prepare('SELECT * FROM menu_items WHERE archived = 0 ORDER BY category, name').all()

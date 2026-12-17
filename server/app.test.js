@@ -113,6 +113,129 @@ test('menu and order data survive a service restart', async () => {
   assert.equal(orders[0].items[0].item_name, 'Seasonal tart');
 });
 
+test('roles can be managed and staff accounts can sign in without exposing stored passwords', async () => {
+  const firstRoleWithoutManagementAccess = await request('/api/roles', {
+    method: 'POST',
+    body: { user: 'owner', password: 'mypass123', role: 'owner', tabs: ['Kitchen'] },
+  });
+  assert.equal(firstRoleWithoutManagementAccess.status, 400);
+
+  const created = await request('/api/roles', {
+    method: 'POST',
+    body: {
+      user: 'Fili',
+      password: 'mypass123',
+      role: 'owner',
+      tabs: ['Kitchen', 'Menu management', 'Bill management', 'Manage roles'],
+    },
+  });
+  assert.equal(created.status, 201);
+  assert.deepEqual(created.data.tabs, ['Kitchen', 'Menu management', 'Bill management', 'Manage roles']);
+  assert.equal(Object.hasOwn(created.data, 'password'), false);
+
+  const wrongPassword = await request('/api/auth/login', {
+    method: 'POST',
+    body: { user: 'Fili', password: 'wrong-password' },
+  });
+  assert.equal(wrongPassword.status, 401);
+  const signedIn = await request('/api/auth/login', {
+    method: 'POST',
+    body: { user: 'fili', password: 'mypass123' },
+  });
+  assert.equal(signedIn.status, 200);
+  assert.equal(signedIn.data.id, created.data.id);
+  assert.equal(Object.hasOwn(signedIn.data, 'password_hash'), false);
+
+  const otherRole = await request('/api/roles', {
+    method: 'POST',
+    body: { user: 'cook', password: 'kitchen-pass', role: 'cook', tabs: ['Kitchen'] },
+  });
+  assert.equal(otherRole.status, 201);
+  const duplicate = await request('/api/roles', {
+    method: 'POST',
+    body: { user: 'COOK', password: 'another-pass', role: 'cook', tabs: [] },
+  });
+  assert.equal(duplicate.status, 409);
+
+  const updated = await request(`/api/roles/${otherRole.data.id}`, {
+    method: 'PATCH',
+    body: { user: 'chef', role: 'head chef', tabs: ['Kitchen', 'Bill management'], password: 'new-pass' },
+  });
+  assert.equal(updated.status, 200);
+  assert.deepEqual(updated.data.tabs, ['Kitchen', 'Bill management']);
+  const updatedLogin = await request('/api/auth/login', {
+    method: 'POST',
+    body: { user: 'chef', password: 'new-pass' },
+  });
+  assert.equal(updatedLogin.status, 200);
+
+  const roles = await request('/api/roles');
+  assert.equal(roles.data.length, 2);
+  assert.ok(roles.data.every((role) => !Object.hasOwn(role, 'password')));
+  const removed = await request(`/api/roles/${otherRole.data.id}`, { method: 'DELETE' });
+  assert.equal(removed.status, 200);
+  const removeLastManager = await request(`/api/roles/${created.data.id}`, { method: 'DELETE' });
+  assert.equal(removeLastManager.status, 409);
+  assert.notEqual(
+    application.db.prepare('SELECT password_hash FROM roles WHERE id = ?').get(created.data.id).password_hash,
+    'mypass123',
+  );
+});
+
+test('roles and password credentials survive a service restart', async () => {
+  const created = await request('/api/roles', {
+    method: 'POST',
+    body: {
+      user: 'manager',
+      password: 'private-pass',
+      role: 'manager',
+      tabs: ['Manage roles'],
+    },
+  });
+  assert.equal(created.status, 201);
+
+  await application.close();
+  application = await createApplication({ dbPath });
+  const address = await application.listen(0);
+  baseUrl = `http://127.0.0.1:${address.port}`;
+
+  const login = await request('/api/auth/login', {
+    method: 'POST',
+    body: { user: 'manager', password: 'private-pass' },
+  });
+  assert.equal(login.status, 200);
+  assert.equal(login.data.role, 'manager');
+});
+
+test('roles reject unrecognized tabs and prevent removing the final role manager', async () => {
+  const invalidTabs = await request('/api/roles', {
+    method: 'POST',
+    body: {
+      user: 'manager',
+      password: 'password',
+      role: 'manager',
+      tabs: ['Order menu'],
+    },
+  });
+  assert.equal(invalidTabs.status, 400);
+
+  const manager = await request('/api/roles', {
+    method: 'POST',
+    body: {
+      user: 'manager',
+      password: 'password',
+      role: 'manager',
+      tabs: ['Manage roles'],
+    },
+  });
+  assert.equal(manager.status, 201);
+  const removeAccess = await request(`/api/roles/${manager.data.id}`, {
+    method: 'PATCH',
+    body: { tabs: [] },
+  });
+  assert.equal(removeAccess.status, 409);
+});
+
 test('existing restaurant databases gain the bill archive column on startup', async () => {
   await application.close();
   const SQL = await initSqlJs();

@@ -7,6 +7,11 @@ jest.mock('./services/api', () => ({
     getManageMenu: jest.fn(),
     getOrders: jest.fn(),
     getArchivedOrders: jest.fn(),
+    getRoles: jest.fn(),
+    login: jest.fn(),
+    createRole: jest.fn(),
+    updateRole: jest.fn(),
+    deleteRole: jest.fn(),
     createOrder: jest.fn(),
     archiveMenuItem: jest.fn(),
     archivePaidOrders: jest.fn(),
@@ -43,6 +48,11 @@ beforeEach(() => {
   api.getManageMenu.mockResolvedValue([menuItem]);
   api.getOrders.mockResolvedValue([]);
   api.getArchivedOrders.mockResolvedValue([]);
+  api.getRoles.mockResolvedValue([]);
+  api.login.mockResolvedValue({ id: 1, user: 'staff', role: 'staff', tabs: ['Kitchen'] });
+  api.createRole.mockImplementation(async (role) => ({ id: 2, ...role, tabs: role.tabs }));
+  api.updateRole.mockImplementation(async (id, changes) => ({ id, ...changes }));
+  api.deleteRole.mockResolvedValue({ id: 2 });
   const createdOrder = {
     id: 17,
     table_number: '4',
@@ -76,7 +86,8 @@ test('guests can add a menu item and send the order to the kitchen', async () =>
     guestName: '',
     items: [{ menuItemId: 1, quantity: 1 }],
   }));
-  expect(await screen.findByText('Order #17: New order')).toBeInTheDocument();
+  expect(await screen.findByRole('status')).toHaveTextContent('Order #17 sent to the kitchen.');
+  expect(screen.queryByRole('heading', { name: 'Order #17: New order' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Kitchen 1' })).toBeInTheDocument();
 });
 
@@ -103,6 +114,57 @@ test('menu and bill management are separate views', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Menu management' }));
   expect(await screen.findByRole('heading', { name: 'Menu management' })).toBeInTheDocument();
   expect(screen.queryByText('No open bills right now.')).not.toBeInTheDocument();
+});
+
+test('staff tabs are hidden until sign-in and limited to the assigned role tabs', async () => {
+  const kitchenRole = { id: 5, user: 'cook', role: 'chef', tabs: ['Kitchen'] };
+  api.getRoles.mockResolvedValue([kitchenRole]);
+  api.login.mockResolvedValue(kitchenRole);
+
+  render(<App />);
+  expect(await screen.findByRole('heading', { name: 'Sign in to your workspace' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Kitchen 0' })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Order menu' })).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('User name'), { target: { value: 'cook' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'cook-pass' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+
+  expect(await screen.findByRole('button', { name: 'Kitchen 0' })).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Menu management' })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Kitchen 0' }));
+  expect(await screen.findByRole('heading', { name: 'Kitchen display' })).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Kitchen 0' })).not.toBeInTheDocument());
+});
+
+test('staff can create roles and select which tabs the new role can access', async () => {
+  const newRole = {
+    id: 2,
+    user: 'manager',
+    role: 'owner',
+    tabs: ['Kitchen', 'Manage roles'],
+  };
+  api.createRole.mockResolvedValue(newRole);
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Manage roles' }));
+  fireEvent.click(screen.getByRole('button', { name: '＋ Add role' }));
+  fireEvent.change(screen.getByLabelText('User'), { target: { value: 'manager' } });
+  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'secure-pass' } });
+  fireEvent.change(screen.getByLabelText('Role'), { target: { value: 'owner' } });
+  fireEvent.click(screen.getByLabelText('Menu management'));
+  fireEvent.click(screen.getByLabelText('Bill management'));
+  fireEvent.click(screen.getByRole('button', { name: 'Create role' }));
+
+  await waitFor(() => expect(api.createRole).toHaveBeenCalledWith({
+    user: 'manager',
+    password: 'secure-pass',
+    role: 'owner',
+    tabs: ['Kitchen', 'Manage roles'],
+  }));
+  expect(await screen.findByText(/manager · owner/)).toBeInTheDocument();
 });
 
 test('bill management has separate open and archive sub-tabs', async () => {

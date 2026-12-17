@@ -3,6 +3,12 @@ import './App.css';
 import { api, formatMoney, socket } from './services/api';
 
 const categories = ['All', 'Starters', 'Mains', 'Desserts', 'Drinks'];
+const staffTabs = [
+  { view: 'kitchen', label: 'Kitchen' },
+  { view: 'menu', label: 'Menu management' },
+  { view: 'bills', label: 'Bill management' },
+  { view: 'roles', label: 'Manage roles' },
+];
 const categoryOrder = { Starters: 0, Mains: 1, Desserts: 2, Drinks: 3 };
 const statusLabels = {
   submitted: 'New order',
@@ -31,6 +37,8 @@ function App() {
   const [managedMenu, setManagedMenu] = useState([]);
   const [orders, setOrders] = useState([]);
   const [archivedOrders, setArchivedOrders] = useState([]);
+  const [roles, setRoles] = useState([]);
+  const [activeRoleId, setActiveRoleId] = useState(null);
   const [cart, setCart] = useState([]);
   const [tableNumber, setTableNumber] = useState('1');
   const [guestName, setGuestName] = useState('');
@@ -44,7 +52,18 @@ function App() {
   const [realtimeConnected, setRealtimeConnected] = useState(socket.connected);
   const [submitting, setSubmitting] = useState(false);
 
-  const activeOrder = orders.find((order) => order.id === activeOrderId);
+  const activeRole = roles.find((role) => role.id === activeRoleId);
+  const roleManagersExist = roles.some((role) => role.tabs.includes('Manage roles'));
+  const availableStaffTabs = useMemo(() => (
+    roles.length === 0
+      ? staffTabs
+      : activeRole
+        ? staffTabs.filter((tab) => activeRole.tabs.includes(tab.label))
+        : []
+  ), [activeRole, roles]);
+  const canManageRoles = roles.length === 0
+    || !roleManagersExist
+    || Boolean(activeRole?.tabs.includes('Manage roles'));
   const visibleMenu = useMemo(
     () => menu.filter((item) => item.available && (category === 'All' || item.category === category)),
     [menu, category],
@@ -52,16 +71,18 @@ function App() {
   const cartTotal = cart.reduce((total, item) => total + item.priceCents * item.quantity, 0);
 
   const refresh = useCallback(async () => {
-    const [nextMenu, nextManagedMenu, nextOrders, nextArchivedOrders] = await Promise.all([
+    const [nextMenu, nextManagedMenu, nextOrders, nextArchivedOrders, nextRoles] = await Promise.all([
       api.getMenu(),
       api.getManageMenu(),
       api.getOrders(),
       api.getArchivedOrders(),
+      api.getRoles(),
     ]);
     setMenu(sortMenu(nextMenu));
     setManagedMenu(sortMenu(nextManagedMenu));
     setOrders(nextOrders);
     setArchivedOrders(nextArchivedOrders);
+    setRoles(nextRoles);
   }, []);
 
   useEffect(() => {
@@ -100,6 +121,12 @@ function App() {
       socket.off('disconnect', onDisconnect);
     };
   }, [activeOrderId, refresh]);
+
+  useEffect(() => {
+    if (view !== 'order' && !availableStaffTabs.some((tab) => tab.view === view)) {
+      setView('order');
+    }
+  }, [availableStaffTabs, view]);
 
   useEffect(() => {
     if (activeOrderId) window.localStorage.setItem('restaurant-active-order', String(activeOrderId));
@@ -229,6 +256,37 @@ function App() {
     setManagedMenu((current) => sortMenu([...current, created]));
   }
 
+  async function signIn(credentials) {
+    const role = await api.login(credentials);
+    setActiveRoleId(role.id);
+    setView('order');
+    setNotice(`Signed in as ${role.user}.`);
+    setError('');
+  }
+
+  function signOut() {
+    setActiveRoleId(null);
+    setView('order');
+    setNotice('You have signed out.');
+  }
+
+  async function createRole(role) {
+    const created = await api.createRole(role);
+    setRoles((current) => [...current, created]);
+    if (roles.length === 0) setActiveRoleId(created.id);
+  }
+
+  async function updateRole(roleId, changes) {
+    const updated = await api.updateRole(roleId, changes);
+    setRoles((current) => current.map((role) => role.id === updated.id ? updated : role));
+  }
+
+  async function deleteRole(roleId) {
+    await api.deleteRole(roleId);
+    setRoles((current) => current.filter((role) => role.id !== roleId));
+    if (activeRoleId === roleId) setActiveRoleId(null);
+  }
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -236,7 +294,11 @@ function App() {
           <span className="brand-mark">J</span>
           <span><strong>juniper</strong><small>TABLE & KITCHEN</small></span>
         </a>
-        <div className="service-status"><span className={`status-dot ${realtimeConnected ? 'online' : ''}`} />{realtimeConnected ? 'Live service' : 'Reconnecting'}</div>
+        <div className="topbar-actions">
+          {activeRole && <span className="signed-in-user">{activeRole.user} · {activeRole.role}</span>}
+          {activeRole && <button className="text-button" onClick={signOut}>Sign out</button>}
+          <div className="service-status"><span className={`status-dot ${realtimeConnected ? 'online' : ''}`} />{realtimeConnected ? 'Live service' : 'Reconnecting'}</div>
+        </div>
       </header>
 
       <main className="page">
@@ -251,11 +313,18 @@ function App() {
 
         <nav className="view-tabs" aria-label="Restaurant views">
           <button className={view === 'order' ? 'active' : ''} onClick={() => setView('order')}>Order menu</button>
-          <button className={view === 'kitchen' ? 'active' : ''} onClick={() => setView('kitchen')}>Kitchen <span className="tab-count">{orders.filter((order) => ['submitted', 'preparing'].includes(order.status)).length}</span></button>
-          <button className={view === 'menu' ? 'active' : ''} onClick={() => setView('menu')}>Menu management</button>
-          <button className={view === 'bills' ? 'active' : ''} onClick={() => setView('bills')}>Bill management <span className="tab-count">{orders.filter((order) => !['closed', 'cancelled'].includes(order.status)).length}</span></button>
+          {availableStaffTabs.map(({ view: tabView, label }) => (
+            <button key={tabView} className={view === tabView ? 'active' : ''} onClick={() => setView(tabView)}>
+              {label}
+              {tabView === 'kitchen' && <span className="tab-count">{orders.filter((order) => ['submitted', 'preparing'].includes(order.status)).length}</span>}
+              {tabView === 'bills' && <span className="tab-count">{orders.filter((order) => !['closed', 'cancelled'].includes(order.status)).length}</span>}
+            </button>
+          ))}
         </nav>
 
+        {roles.length > 0 && !activeRole && (
+          <LoginForm onLogin={signIn} />
+        )}
         {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss error">×</button></div>}
         {notice && <div className="alert success" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss notification">×</button></div>}
         {loading ? <div className="loading-panel">Connecting to the restaurant service…</div> : (
@@ -286,13 +355,6 @@ function App() {
                     ))}
                     {visibleMenu.length === 0 && <div className="empty-panel">No dishes in this category are available right now.</div>}
                   </div>
-                  {activeOrder && activeOrder.status !== 'closed' && activeOrder.status !== 'cancelled' && (
-                    <div className="tracking-card">
-                      <div className="tracking-icon">✓</div>
-                      <div><span className="eyebrow">YOUR LATEST ORDER · TABLE {activeOrder.table_number}</span><h3>Order #{activeOrder.id}: {statusLabels[activeOrder.status]}</h3><p>{activeOrder.status === 'ready' ? 'Your meal is ready. Please collect it from the counter.' : 'We’ll update this screen as your meal is prepared.'}</p></div>
-                      <span className={`order-status ${activeOrder.status}`}>{statusLabels[activeOrder.status]}</span>
-                    </div>
-                  )}
                 </div>
 
                 <aside className="cart-panel">
@@ -351,11 +413,178 @@ function App() {
                 onError={showError}
               />
             )}
+
+            {view === 'roles' && canManageRoles && (
+              <RoleManagementView
+                roles={roles}
+                onCreate={createRole}
+                onUpdate={updateRole}
+                onDelete={deleteRole}
+              />
+            )}
           </>
         )}
       </main>
       <footer className="footer"><span>JUNIPER TABLE & KITCHEN</span><span>Good food, shared well.</span></footer>
     </div>
+  );
+}
+
+function LoginForm({ onLogin }) {
+  const [user, setUser] = useState('');
+  const [password, setPassword] = useState('');
+  const [formError, setFormError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setFormError('');
+    try {
+      await onLogin({ user, password });
+      setPassword('');
+    } catch (requestError) {
+      setFormError(requestError.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="staff-login-form" onSubmit={submit}>
+      <div>
+        <p className="eyebrow">STAFF ACCESS</p>
+        <h2>Sign in to your workspace</h2>
+      </div>
+      <label>User name<input value={user} onChange={(event) => setUser(event.target.value)} autoComplete="username" required /></label>
+      <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required /></label>
+      <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      {formError && <p className="form-error" role="alert">{formError}</p>}
+    </form>
+  );
+}
+
+function RoleManagementView({ roles, onCreate, onUpdate, onDelete }) {
+  const [adding, setAdding] = useState(false);
+  const [editingRole, setEditingRole] = useState(null);
+  const [formError, setFormError] = useState('');
+  const [busyRoleId, setBusyRoleId] = useState(null);
+
+  async function saveRole(role) {
+    setFormError('');
+    try {
+      if (editingRole) await onUpdate(editingRole.id, role);
+      else await onCreate(role);
+      setAdding(false);
+      setEditingRole(null);
+    } catch (requestError) {
+      setFormError(requestError.message);
+    }
+  }
+
+  async function removeRole(roleId) {
+    setBusyRoleId(roleId);
+    setFormError('');
+    try {
+      await onDelete(roleId);
+    } catch (requestError) {
+      setFormError(requestError.message);
+    } finally {
+      setBusyRoleId(null);
+    }
+  }
+
+  return (
+    <section className="workspace manage-workspace">
+      <div className="section-title">
+        <div><p className="eyebrow">STAFF WORKSPACE</p><h2>Manage roles</h2></div>
+        <span className="item-count">{roles.length} roles</span>
+      </div>
+      <section className="manage-panel roles-management-panel">
+        <div className="panel-heading">
+          <div><h3>Staff accounts</h3><p>Choose which staff tabs each account can access. Order menu is always available.</p></div>
+          {!adding && !editingRole && <button className="secondary-button" onClick={() => { setFormError(''); setAdding(true); }}>＋ Add role</button>}
+        </div>
+        {formError && <p className="form-error" role="alert">{formError}</p>}
+        {(adding || editingRole) && (
+          <RoleForm
+            key={editingRole?.id || 'new-role'}
+            role={editingRole}
+            onSave={saveRole}
+            onCancel={() => { setAdding(false); setEditingRole(null); setFormError(''); }}
+          />
+        )}
+        {roles.length === 0 ? (
+          <div className="empty-panel">No roles yet. Add the first staff account to begin.</div>
+        ) : (
+          <div className="role-list">
+            {roles.map((role) => (
+              <article className="role-row" key={role.id}>
+                <div className="role-info">
+                  <strong>{role.user} <span>· {role.role}</span></strong>
+                  <span>{role.tabs.length ? role.tabs.join(', ') : 'No staff tabs assigned'}</span>
+                </div>
+                <div className="admin-menu-actions">
+                  <button className="text-button" onClick={() => { setFormError(''); setAdding(false); setEditingRole(role); }}>Edit</button>
+                  <button className="archive-button" disabled={busyRoleId === role.id} onClick={() => removeRole(role.id)}>
+                    {busyRoleId === role.id ? 'Deleting…' : 'Delete'}
+                  </button>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function RoleForm({ role, onSave, onCancel }) {
+  const [user, setUser] = useState(role?.user || '');
+  const [password, setPassword] = useState('');
+  const [roleName, setRoleName] = useState(role?.role || '');
+  const [tabs, setTabs] = useState(role?.tabs || staffTabs.map((tab) => tab.label));
+
+  function submit(event) {
+    event.preventDefault();
+    const changes = { user: user.trim(), role: roleName.trim(), tabs };
+    if (password) changes.password = password;
+    onSave(changes);
+  }
+
+  function toggleTab(tab, checked) {
+    setTabs((current) => checked
+      ? [...current, tab]
+      : current.filter((entry) => entry !== tab));
+  }
+
+  return (
+    <form className="role-edit-form" onSubmit={submit}>
+      <label>User<input value={user} onChange={(event) => setUser(event.target.value)} maxLength={80} required /></label>
+      <label>{role ? 'New password (optional)' : 'Password'}
+        <input
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          autoComplete="new-password"
+          required={!role}
+        />
+      </label>
+      <label>Role<input value={roleName} onChange={(event) => setRoleName(event.target.value)} maxLength={80} required /></label>
+      <fieldset className="role-tab-options">
+        <legend>App tabs</legend>
+        {staffTabs.map(({ label }) => (
+          <label key={label}>
+            <input type="checkbox" checked={tabs.includes(label)} onChange={(event) => toggleTab(label, event.target.checked)} />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+      <div className="role-form-actions">
+        <button className="primary-button" type="submit">{role ? 'Save role' : 'Create role'}</button>
+        <button className="text-button" type="button" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
   );
 }
 

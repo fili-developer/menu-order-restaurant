@@ -24,6 +24,8 @@ button:disabled { cursor: not-allowed; opacity: .48; }
 
 .app-shell { min-height: 100vh; }
 .topbar { height: 74px; padding: 0 max(5vw, calc((100vw - 1320px) / 2)); display: flex; align-items: center; justify-content: space-between; background: var(--white); border-bottom: 1px solid var(--line); }
+.topbar-actions { display: flex; align-items: center; gap: 16px; }
+.signed-in-user { color: var(--green); font-size: 11px; font-weight: 600; }
 .brand { display: flex; gap: 11px; align-items: center; color: var(--ink); text-decoration: none; }
 .brand-mark { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; background: var(--green); color: white; font-family: Georgia, serif; font-size: 24px; }
 .brand strong { display: block; font-family: Georgia, serif; font-size: 21px; line-height: 1; letter-spacing: -.5px; }
@@ -102,12 +104,6 @@ h1 { margin-bottom: 8px; font-family: Georgia, serif; font-size: clamp(32px, 4vw
 .alert.success { background: #eaf2e9; color: var(--green); }
 .loading-panel, .empty-panel { padding: 26px; border: 1px dashed #dfe3db; border-radius: 8px; color: var(--muted); text-align: center; font-size: 13px; }
 .empty-panel.large { padding: 70px 20px; }
-.tracking-card { display: flex; align-items: center; gap: 14px; margin-top: 22px; padding: 17px; border: 1px solid #dfe9dd; border-radius: 8px; background: #f2f7f0; }
-.tracking-icon { flex: 0 0 34px; height: 34px; display: grid; place-items: center; border-radius: 50%; background: #dfece0; color: var(--green); }
-.tracking-card > div:nth-child(2) { flex: 1; }
-.tracking-card .eyebrow { margin-bottom: 4px; font-size: 8px; }
-.tracking-card h3 { margin: 0 0 3px; font-family: Georgia, serif; font-size: 15px; }
-.tracking-card p { margin: 0; color: var(--muted); font-size: 10px; }
 .order-status { display: inline-block; padding: 5px 8px; border-radius: 20px; background: #eef0eb; color: #637067; font-size: 9px; font-weight: 700; white-space: nowrap; }
 .order-status.submitted { background: #fbf0dd; color: #986a23; }
 .order-status.preparing { background: #eaf0f9; color: #526e9a; }
@@ -131,6 +127,13 @@ h1 { margin-bottom: 8px; font-family: Georgia, serif; font-size: clamp(32px, 4vw
 .ticket-items small { display: block; margin-top: 3px; color: #9a6f53; font-size: 10px; }
 
 .manage-panel { padding: 20px; border: 1px solid var(--line); border-radius: 9px; background: white; }
+.roles-management-panel { max-width: 900px; }
+.staff-login-form { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(130px, .7fr) minmax(130px, .7fr) auto; gap: 12px; align-items: end; margin: 0 0 22px; padding: 16px; border: 1px solid var(--line); border-radius: 8px; background: white; }
+.staff-login-form h2 { margin: 0; font-family: Georgia, serif; font-size: 18px; font-weight: 500; }
+.staff-login-form .eyebrow { margin-bottom: 5px; }
+.staff-login-form label, .role-edit-form > label { color: #69756c; font-size: 10px; font-weight: 600; }
+.staff-login-form input, .role-edit-form > label input { display: block; width: 100%; min-height: 36px; margin-top: 5px; padding: 7px 9px; border: 1px solid #e2e5df; border-radius: 5px; background: white; color: var(--ink); font-size: 11px; }
+.staff-login-form .form-error { grid-column: 1 / -1; }
 .menu-management-panel { max-width: 900px; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 13px; }
 .panel-heading h3 { margin: 0 0 4px; font-family: Georgia, serif; font-size: 20px; font-weight: 600; }
@@ -138,6 +141,18 @@ h1 { margin-bottom: 8px; font-family: Georgia, serif; font-size: clamp(32px, 4vw
 .secondary-button { min-height: 34px; padding: 7px 11px; border: 1px solid #dce5dc; border-radius: 5px; background: #f8faf7; color: var(--green); font-size: 10px; font-weight: 700; white-space: nowrap; }
 .secondary-button:hover:not(:disabled) { background: var(--green-soft); }
 .admin-menu-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 11px 0; border-top: 1px solid #f0f0eb; }
+.role-list { display: grid; }
+.role-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 12px 0; border-top: 1px solid #f0f0eb; }
+.role-info strong, .role-info > span { display: block; }
+.role-info strong { margin-bottom: 4px; font-size: 11px; }
+.role-info strong span, .role-info > span { color: var(--muted); font-weight: 400; }
+.role-info > span { font-size: 10px; }
+.role-edit-form { display: grid; grid-template-columns: 1fr 1fr; gap: 11px; margin: 14px 0; padding: 15px; border-radius: 6px; background: #f7f8f4; }
+.role-tab-options { display: flex; flex-wrap: wrap; gap: 8px 18px; grid-column: 1 / -1; margin: 0; padding: 11px; border: 1px solid #e2e5df; border-radius: 5px; }
+.role-tab-options legend { padding: 0 5px; color: #69756c; font-size: 10px; font-weight: 600; }
+.role-tab-options label { display: flex; align-items: center; gap: 5px; color: #566259; font-size: 10px; }
+.role-tab-options input { accent-color: var(--green); }
+.role-form-actions { display: flex; align-items: center; gap: 12px; grid-column: 1 / -1; }
 .admin-menu-actions { display: flex; align-items: center; gap: 8px; }
 .admin-menu-info strong, .admin-menu-info span { display: block; }
 .admin-menu-info strong { margin-bottom: 4px; font-size: 11px; }
@@ -214,10 +229,14 @@ h1 { margin-bottom: 8px; font-family: Georgia, serif; font-size: clamp(32px, 4vw
   .dish-body h3 { font-size: 15px; }
   .dish-body p { min-height: 45px; font-size: 10px; }
   .cart-panel { position: static; }
-  .tracking-card { align-items: start; flex-wrap: wrap; }
-  .tracking-card .order-status { margin-left: 47px; }
   .kitchen-grid { grid-template-columns: 1fr; }
   .manage-panel { padding: 14px; }
+  .topbar-actions { gap: 8px; }
+  .signed-in-user { display: none; }
+  .staff-login-form { grid-template-columns: 1fr; align-items: stretch; }
+  .role-edit-form { grid-template-columns: 1fr; }
+  .role-tab-options, .role-form-actions { grid-column: 1; }
+  .role-row { align-items: flex-start; }
   .split-row { grid-template-columns: minmax(75px, 1fr) 50px auto; gap: 5px; }
   .split-row .secondary-button { padding: 7px; font-size: 9px; }
   .archived-bill-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }

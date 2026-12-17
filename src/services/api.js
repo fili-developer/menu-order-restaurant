@@ -29,6 +29,17 @@ export const api = {
   archiveMenuItem: (id) => request(`/menu/${id}`, { method: 'DELETE' }),
   getOrders: () => request('/orders'),
   getArchivedOrders: () => request('/orders/archived'),
+  getRoles: () => request('/roles'),
+  login: (credentials) => request('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify(credentials),
+  }),
+  createRole: (role) => request('/roles', { method: 'POST', body: JSON.stringify(role) }),
+  updateRole: (id, role) => request(`/roles/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(role),
+  }),
+  deleteRole: (id) => request(`/roles/${id}`, { method: 'DELETE' }),
   archivePaidOrders: () => request('/orders/archive-paid', { method: 'POST' }),
   updateOrderArchive: (id, archived) => request(`/orders/${id}/archive`, {
     method: 'PATCH',
