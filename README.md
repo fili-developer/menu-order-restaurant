@@ -1,70 +1,53 @@
-# Getting Started with Create React App
+# Juniper Restaurant Ordering MVP
 
-This project was bootstrapped with [Create React App](https://github.com/facebook/create-react-app).
+A responsive restaurant ordering demo with a guest menu, live kitchen queue, menu administration, and bill-splitting tools.
 
-## Available Scripts
+## Requirements
 
-In the project directory, you can run:
+- Node.js 20 or newer
+- npm
 
-### `npm start`
+## Run locally
 
-Runs the app in the development mode.\
-Open [http://localhost:3000](http://localhost:3000) to view it in your browser.
+```sh
+npm install
+npm run dev
+```
 
-The page will reload when you make changes.\
-You may also see any lint errors in the console.
+Open [http://localhost:3000](http://localhost:3000). The Express API and Socket.IO server run on port `3001`; the SQLite database (via `sql.js`) is created at `data/restaurant.sqlite`.
 
-### `npm test`
+Useful commands:
 
-Launches the test runner in the interactive watch mode.\
-See the section about [running tests](https://facebook.github.io/create-react-app/docs/running-tests) for more information.
+```sh
+npm test -- --watchAll=false
+npm run test:server
+npm run build
+```
 
-### `npm run build`
+To use a different API origin for the frontend, set `REACT_APP_API_URL`. To use another database file, set `DB_PATH`. The API listens on `PORT` (default `3001`); set `CLIENT_ORIGIN` when the browser app is hosted on another origin.
 
-Builds the app for production to the `build` folder.\
-It correctly bundles React in production mode and optimizes the build for the best performance.
+## Included workflows
 
-The build is minified and the filenames include the hashes.\
-Your app is ready to be deployed!
+- Update menu item names, categories, descriptions, prices, and availability; add dishes as the menu changes.
+- Submit guest orders with a table number and optional name.
+- Send orders and status changes to connected kitchen displays in real time.
+- Advance orders through submitted, preparing, ready, served, and closed states.
+- Record a full payment, custom amount, equal split, or selected-item payment.
+- Preserve the menu item name and price as they were when an order was submitted.
+- Persist menu, order, and payment records in SQLite.
 
-See the section about [deployment](https://facebook.github.io/create-react-app/docs/deployment) for more information.
+Payment methods in this MVP are **records of payments taken outside the app**. The app does not collect card details or charge a payment method. Prices are hard-coded to USD and are pre-tax; tax, service charges, and discounts are not configured.
 
-### `npm run eject`
+## Production build
 
-**Note: this is a one-way operation. Once you `eject`, you can't go back!**
+Build the React app, then run the API server with `NODE_ENV=production`; the server serves the generated frontend from `build/` as well as the API and live updates. Use HTTPS and a persistent writable volume for the SQLite database.
 
-If you aren't satisfied with the build tool and configuration choices, you can `eject` at any time. This command will remove the single build dependency from your project.
+## Not production-ready yet
 
-Instead, it will copy all the configuration files and the transitive dependencies (webpack, Babel, ESLint, etc) right into your project so you have full control over them. All of the commands except `eject` will still work, but they will point to the copied scripts so you can tweak them. At this point you're on your own.
-
-You don't have to ever use `eject`. The curated feature set is suitable for small and middle deployments, and you shouldn't feel obligated to use this feature. However we understand that this tool wouldn't be useful if you couldn't customize it when you are ready for it.
-
-## Learn More
-
-You can learn more in the [Create React App documentation](https://facebook.github.io/create-react-app/docs/getting-started).
-
-To learn React, check out the [React documentation](https://reactjs.org/).
-
-### Code Splitting
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/code-splitting](https://facebook.github.io/create-react-app/docs/code-splitting)
-
-### Analyzing the Bundle Size
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size](https://facebook.github.io/create-react-app/docs/analyzing-the-bundle-size)
-
-### Making a Progressive Web App
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app](https://facebook.github.io/create-react-app/docs/making-a-progressive-web-app)
-
-### Advanced Configuration
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/advanced-configuration](https://facebook.github.io/create-react-app/docs/advanced-configuration)
-
-### Deployment
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/deployment](https://facebook.github.io/create-react-app/docs/deployment)
-
-### `npm run build` fails to minify
-
-This section has moved here: [https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify](https://facebook.github.io/create-react-app/docs/troubleshooting#npm-run-build-fails-to-minify)
+- Staff authentication and role-based authorization are not implemented. The staff and kitchen views are accessible without login.
+- Payment-provider charging, refunds, signed provider webhooks, and reconciliation are not implemented.
+- SMS or push notifications are not implemented. Ready notices are live in-app updates while the guest page is open.
+- Durable notification queues/outbox processing and request idempotency keys for network retries are not implemented.
+- Menu scheduling/effective dates, tax rules, service charges, discounts, and multi-location support are not implemented.
+- SQLite is suitable for a single-instance MVP, not a horizontally scaled or high-volume deployment. Production scale should use PostgreSQL and a managed deployment.
+- POS, receipt printer, and kitchen hardware integrations need vendor documentation and access before they can be built and verified.

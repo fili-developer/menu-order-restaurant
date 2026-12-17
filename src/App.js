@@ -1,17 +1,499 @@
-import logo from './logo.svg';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import './App.css';
-import UsaaLogon from './components/usaaLogon';
-import USAAComponent from './components/usaaLogonV2';
+import { api, formatMoney, socket } from './services/api';
 
-import UsaaEnroll from './components/lets_start';
-import EnrollForDigitalAccess from './components/letsStartv2';
-import ApplicationForm from './components/ai_component';
+const categories = ['All', 'Starters', 'Mains', 'Desserts', 'Drinks'];
+const categoryOrder = { Starters: 0, Mains: 1, Desserts: 2, Drinks: 3 };
+const statusLabels = {
+  submitted: 'New order',
+  preparing: 'Preparing',
+  ready: 'Ready for pickup',
+  served: 'Served',
+  closed: 'Paid & closed',
+  cancelled: 'Cancelled',
+};
+
+function upsertOrder(orders, updatedOrder) {
+  return [updatedOrder, ...orders.filter((order) => order.id !== updatedOrder.id)];
+}
+
+function sortMenu(items) {
+  return [...items].sort((a, b) => (
+    (categoryOrder[a.category] ?? 4) - (categoryOrder[b.category] ?? 4)
+    || a.name.localeCompare(b.name)
+  ));
+}
 
 function App() {
+  const [view, setView] = useState('order');
+  const [menu, setMenu] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [cart, setCart] = useState([]);
+  const [tableNumber, setTableNumber] = useState('1');
+  const [guestName, setGuestName] = useState('');
+  const [category, setCategory] = useState('All');
+  const [activeOrderId, setActiveOrderId] = useState(
+    () => Number(window.localStorage.getItem('restaurant-active-order')) || null,
+  );
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [realtimeConnected, setRealtimeConnected] = useState(socket.connected);
+  const [submitting, setSubmitting] = useState(false);
+
+  const activeOrder = orders.find((order) => order.id === activeOrderId);
+  const visibleMenu = useMemo(
+    () => menu.filter((item) => item.available && (category === 'All' || item.category === category)),
+    [menu, category],
+  );
+  const cartTotal = cart.reduce((total, item) => total + item.priceCents * item.quantity, 0);
+
+  const refresh = useCallback(async () => {
+    const [nextMenu, nextOrders] = await Promise.all([api.getMenu(), api.getOrders()]);
+    setMenu(sortMenu(nextMenu));
+    setOrders(nextOrders);
+  }, []);
+
+  useEffect(() => {
+    refresh()
+      .catch((requestError) => setError(requestError.message))
+      .finally(() => setLoading(false));
+
+    const onOrderUpdated = (updatedOrder) => {
+      setOrders((current) => upsertOrder(current, updatedOrder));
+      if (updatedOrder.id === activeOrderId && updatedOrder.status === 'ready') {
+        setNotice(`Your order for table ${updatedOrder.table_number} is ready.`);
+      }
+    };
+    const onMenuUpdated = () => api.getMenu().then((items) => setMenu(sortMenu(items))).catch((requestError) => setError(requestError.message));
+    const onConnect = () => {
+      setRealtimeConnected(true);
+      refresh().catch((requestError) => setError(requestError.message));
+    };
+    const onDisconnect = () => setRealtimeConnected(false);
+    socket.on('order:updated', onOrderUpdated);
+    socket.on('order:ready', onOrderUpdated);
+    socket.on('menu:updated', onMenuUpdated);
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    return () => {
+      socket.off('order:updated', onOrderUpdated);
+      socket.off('order:ready', onOrderUpdated);
+      socket.off('menu:updated', onMenuUpdated);
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+    };
+  }, [activeOrderId, refresh]);
+
+  useEffect(() => {
+    if (activeOrderId) window.localStorage.setItem('restaurant-active-order', String(activeOrderId));
+  }, [activeOrderId]);
+
+  function showError(message) {
+    setError(message);
+    setNotice('');
+  }
+
+  function addToCart(item) {
+    setCart((current) => {
+      const existing = current.find((entry) => entry.menuItemId === item.id);
+      return existing
+        ? current.map((entry) => entry.menuItemId === item.id
+          ? { ...entry, quantity: entry.quantity + 1 }
+          : entry)
+        : [...current, {
+          menuItemId: item.id,
+          name: item.name,
+          priceCents: item.price_cents,
+          quantity: 1,
+        }];
+    });
+  }
+
+  function changeQuantity(menuItemId, change) {
+    setCart((current) => current
+      .map((item) => item.menuItemId === menuItemId
+        ? { ...item, quantity: item.quantity + change }
+        : item)
+      .filter((item) => item.quantity > 0));
+  }
+
+  async function placeOrder(event) {
+    event.preventDefault();
+    setError('');
+    setSubmitting(true);
+    try {
+      const order = await api.createOrder({
+        tableNumber,
+        guestName,
+        items: cart.map((item) => ({ menuItemId: item.menuItemId, quantity: item.quantity })),
+      });
+      setOrders((current) => upsertOrder(current, order));
+      setActiveOrderId(order.id);
+      setCart([]);
+      setNotice(`Order #${order.id} sent to the kitchen.`);
+    } catch (requestError) {
+      showError(requestError.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function updateOrderStatus(order, status) {
+    try {
+      const updated = await api.updateOrderStatus(order.id, status);
+      setOrders((current) => upsertOrder(current, updated));
+      setError('');
+      if (status === 'ready') setNotice(`Order #${order.id} is ready.`);
+    } catch (requestError) {
+      showError(requestError.message);
+    }
+  }
+
+  async function updateMenuItem(item, changes) {
+    try {
+      const updated = await api.updateMenuItem(item.id, changes);
+      setMenu((current) => sortMenu(current.map((entry) => entry.id === updated.id ? updated : entry)));
+      setError('');
+    } catch (requestError) {
+      showError(requestError.message);
+    }
+  }
+
+  async function createMenuItem(item) {
+    const created = await api.createMenuItem(item);
+    setMenu((current) => sortMenu([...current, created]));
+  }
+
   return (
-    <>
-      <ApplicationForm />
-    </>
+    <div className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="/" aria-label="Juniper Table home">
+          <span className="brand-mark">J</span>
+          <span><strong>juniper</strong><small>TABLE & KITCHEN</small></span>
+        </a>
+        <div className="service-status"><span className={`status-dot ${realtimeConnected ? 'online' : ''}`} />{realtimeConnected ? 'Live service' : 'Reconnecting'}</div>
+      </header>
+
+      <main className="page">
+        <div className="page-heading">
+          <div>
+            <p className="eyebrow">A GOOD MEAL STARTS HERE</p>
+            <h1>Welcome to Juniper</h1>
+            <p className="muted">Fresh from our kitchen, made for your table.</p>
+          </div>
+          <div className="date-chip">{new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}<span> · </span>Today&apos;s menu</div>
+        </div>
+
+        <nav className="view-tabs" aria-label="Restaurant views">
+          <button className={view === 'order' ? 'active' : ''} onClick={() => setView('order')}>Order menu</button>
+          <button className={view === 'kitchen' ? 'active' : ''} onClick={() => setView('kitchen')}>Kitchen <span className="tab-count">{orders.filter((order) => ['submitted', 'preparing'].includes(order.status)).length}</span></button>
+          <button className={view === 'manage' ? 'active' : ''} onClick={() => setView('manage')}>Menu & bills</button>
+        </nav>
+
+        {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss error">×</button></div>}
+        {notice && <div className="alert success" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss notification">×</button></div>}
+        {loading ? <div className="loading-panel">Connecting to the restaurant service…</div> : (
+          <>
+            {view === 'order' && (
+              <section className="order-layout">
+                <div className="menu-column">
+                  <div className="section-title">
+                    <div><p className="eyebrow">MADE FRESH DAILY</p><h2>Today&apos;s menu</h2></div>
+                    <span className="item-count">{visibleMenu.length} dishes</span>
+                  </div>
+                  <div className="category-list" role="tablist" aria-label="Menu categories">
+                    {categories.map((name) => (
+                      <button key={name} className={category === name ? 'selected' : ''} onClick={() => setCategory(name)}>{name}</button>
+                    ))}
+                  </div>
+                  <div className="menu-grid">
+                    {visibleMenu.map((item, index) => (
+                      <article className="menu-card" key={item.id}>
+                        <div className={`dish-art art-${index % 4}`} aria-hidden="true"><span>{['✳', '◒', '❋', '✿'][index % 4]}</span></div>
+                        <div className="dish-body">
+                          <div className="dish-meta"><span>{item.category}</span><strong>{formatMoney(item.price_cents)}</strong></div>
+                          <h3>{item.name}</h3>
+                          <p>{item.description}</p>
+                          <button className="add-button" onClick={() => addToCart(item)} aria-label={`Add ${item.name} to order`}>Add to order <span>＋</span></button>
+                        </div>
+                      </article>
+                    ))}
+                    {visibleMenu.length === 0 && <div className="empty-panel">No dishes in this category are available right now.</div>}
+                  </div>
+                  {activeOrder && activeOrder.status !== 'closed' && activeOrder.status !== 'cancelled' && (
+                    <div className="tracking-card">
+                      <div className="tracking-icon">✓</div>
+                      <div><span className="eyebrow">YOUR LATEST ORDER · TABLE {activeOrder.table_number}</span><h3>Order #{activeOrder.id}: {statusLabels[activeOrder.status]}</h3><p>{activeOrder.status === 'ready' ? 'Your meal is ready. Please collect it from the counter.' : 'We’ll update this screen as your meal is prepared.'}</p></div>
+                      <span className={`order-status ${activeOrder.status}`}>{statusLabels[activeOrder.status]}</span>
+                    </div>
+                  )}
+                </div>
+
+                <aside className="cart-panel">
+                  <div className="cart-heading"><div><p className="eyebrow">YOUR TABLE</p><h2>Your order</h2></div><span className="cart-icon">♧</span></div>
+                  <form onSubmit={placeOrder}>
+                    <label className="field-label" htmlFor="table-number">Table number</label>
+                    <select id="table-number" value={tableNumber} onChange={(event) => setTableNumber(event.target.value)}>
+                      {Array.from({ length: 20 }, (_, index) => String(index + 1)).map((table) => <option key={table} value={table}>Table {table}</option>)}
+                    </select>
+                    <label className="field-label" htmlFor="guest-name">Name <span className="optional">(optional)</span></label>
+                    <input id="guest-name" value={guestName} onChange={(event) => setGuestName(event.target.value)} placeholder="Name for your order" maxLength={60} />
+                    <div className="cart-items">
+                      {cart.length === 0 ? <div className="cart-empty"><span>♧</span><p>Your order is waiting for something delicious.</p></div> : cart.map((item) => (
+                        <div className="cart-row" key={item.menuItemId}>
+                          <div><strong>{item.name}</strong><small>{formatMoney(item.priceCents)} each</small></div>
+                          <div className="quantity-control">
+                            <button type="button" onClick={() => changeQuantity(item.menuItemId, -1)} aria-label={`Remove one ${item.name}`}>−</button>
+                            <span>{item.quantity}</span>
+                            <button type="button" onClick={() => changeQuantity(item.menuItemId, 1)} aria-label={`Add one ${item.name}`}>+</button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="cart-total"><span>Subtotal</span><strong>{formatMoney(cartTotal)}</strong></div>
+                    <p className="fine-print">Taxes, if applicable, are not included in this demo subtotal.</p>
+                    <button className="primary-button full-width" type="submit" disabled={!cart.length || submitting}>{submitting ? 'Sending order…' : 'Send order to kitchen'} <span>→</span></button>
+                  </form>
+                </aside>
+              </section>
+            )}
+
+            {view === 'kitchen' && (
+              <KitchenView orders={orders} onStatusChange={updateOrderStatus} />
+            )}
+
+            {view === 'manage' && (
+              <ManageView
+                menu={menu}
+                orders={orders}
+                onMenuUpdate={updateMenuItem}
+                onMenuCreate={createMenuItem}
+                onOrderStatusChange={updateOrderStatus}
+                onPayment={(orderId, payload) => api.recordPayments(orderId, payload).then(({ order }) => {
+                  setOrders((current) => upsertOrder(current, order));
+                  setError('');
+                }).catch((requestError) => showError(requestError.message))}
+                onError={showError}
+              />
+            )}
+          </>
+        )}
+      </main>
+      <footer className="footer"><span>JUNIPER TABLE & KITCHEN</span><span>Good food, shared well.</span></footer>
+    </div>
+  );
+}
+
+function KitchenView({ orders, onStatusChange }) {
+  const kitchenOrders = orders.filter((order) => ['submitted', 'preparing', 'ready'].includes(order.status));
+  return (
+    <section className="workspace">
+      <div className="section-title">
+        <div><p className="eyebrow">LIVE ORDER QUEUE</p><h2>Kitchen display</h2></div>
+        <span className="item-count">{kitchenOrders.length} active orders</span>
+      </div>
+      {kitchenOrders.length === 0 ? <div className="empty-panel large">No active orders. The kitchen is all caught up.</div> : (
+        <div className="kitchen-grid">
+          {kitchenOrders.map((order) => {
+            const nextStatus = { submitted: 'preparing', preparing: 'ready', ready: 'served' }[order.status];
+            const actionLabel = { submitted: 'Start preparing', preparing: 'Mark ready', ready: 'Mark served' }[order.status];
+            return (
+              <article className={`ticket-card ${order.status}`} key={order.id}>
+                <div className="ticket-top"><span className={`order-status ${order.status}`}>{statusLabels[order.status]}</span><span className="ticket-time">{new Date(order.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></div>
+                <div className="ticket-table">Table {order.table_number}<span>Order #{order.id}</span></div>
+                {order.guest_name && <p className="ticket-guest">For {order.guest_name}</p>}
+                <ul className="ticket-items">{order.items.map((item) => <li key={item.id}><strong>{item.quantity}×</strong><span>{item.item_name}{item.notes && <small>{item.notes}</small>}</span></li>)}</ul>
+                <button className="primary-button full-width" onClick={() => onStatusChange(order, nextStatus)}>{actionLabel} <span>→</span></button>
+                {['submitted', 'preparing'].includes(order.status) && <button className="text-button" onClick={() => onStatusChange(order, 'cancelled')}>Cancel order</button>}
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ManageView({ menu, orders, onMenuUpdate, onMenuCreate, onOrderStatusChange, onPayment, onError }) {
+  const [newItem, setNewItem] = useState({ name: '', category: 'Mains', description: '', price: '' });
+  const [formError, setFormError] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const activeOrders = orders.filter((order) => !['closed', 'cancelled'].includes(order.status));
+
+  async function submitNewItem(event) {
+    event.preventDefault();
+    const priceCents = Math.round(Number(newItem.price) * 100);
+    if (!newItem.name.trim() || !newItem.category.trim() || !Number.isSafeInteger(priceCents) || priceCents <= 0) {
+      setFormError('Enter an item name and a valid price greater than zero.');
+      return;
+    }
+    try {
+      await onMenuCreate({
+        name: newItem.name.trim(),
+        category: newItem.category,
+        description: newItem.description.trim(),
+        priceCents,
+      });
+      setNewItem({ name: '', category: 'Mains', description: '', price: '' });
+      setFormError('');
+    } catch (error) {
+      setFormError(error.message);
+    }
+  }
+
+  return (
+    <section className="workspace manage-workspace">
+      <div className="section-title">
+        <div><p className="eyebrow">STAFF WORKSPACE</p><h2>Menu & bills</h2></div>
+        <span className="item-count">{activeOrders.length} open bills</span>
+      </div>
+      <div className="manage-grid">
+        <section className="manage-panel">
+          <div className="panel-heading"><div><h3>Today&apos;s menu</h3><p>Changes are visible to guests right away.</p></div><button className="secondary-button" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? 'Close' : '＋ Add dish'}</button></div>
+          {menuOpen && (
+            <form className="add-item-form" onSubmit={submitNewItem}>
+              <label>Dish name<input value={newItem.name} onChange={(event) => setNewItem({ ...newItem, name: event.target.value })} maxLength={80} required /></label>
+              <label>Category<select value={newItem.category} onChange={(event) => setNewItem({ ...newItem, category: event.target.value })}>{categories.filter((item) => item !== 'All').map((item) => <option key={item}>{item}</option>)}</select></label>
+              <label>Description<input value={newItem.description} onChange={(event) => setNewItem({ ...newItem, description: event.target.value })} maxLength={180} /></label>
+              <label>Price (USD)<input type="number" min="0.01" step="0.01" value={newItem.price} onChange={(event) => setNewItem({ ...newItem, price: event.target.value })} required /></label>
+              {formError && <p className="form-error">{formError}</p>}
+              <button className="primary-button" type="submit">Add to menu</button>
+            </form>
+          )}
+          <div className="admin-menu-list">
+            {menu.map((item) => <MenuAdminRow item={item} key={item.id} onUpdate={onMenuUpdate} />)}
+          </div>
+        </section>
+        <section className="manage-panel bills-panel">
+          <div className="panel-heading"><div><h3>Open bills</h3><p>Record payments taken at the table or terminal.</p></div></div>
+          {activeOrders.length === 0 ? <div className="empty-panel">No open bills right now.</div> : (
+            <div className="bill-list">
+              {activeOrders.map((order) => (
+                <BillCard key={order.id} order={order} onPayment={onPayment} onError={onError} onClose={() => onOrderStatusChange(order, 'closed')} />
+              ))}
+            </div>
+          )}
+          <p className="fine-print bill-disclaimer">Payments are recorded here after being taken outside this app. No card is charged.</p>
+        </section>
+      </div>
+    </section>
+  );
+}
+
+function MenuAdminRow({ item, onUpdate }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState({
+    name: item.name,
+    category: item.category,
+    description: item.description,
+    price: (item.price_cents / 100).toFixed(2),
+  });
+
+  async function save(event) {
+    event.preventDefault();
+    const priceCents = Math.round(Number(draft.price) * 100);
+    if (!draft.name.trim() || !Number.isSafeInteger(priceCents) || priceCents <= 0) return;
+    await onUpdate(item, {
+      name: draft.name.trim(),
+      category: draft.category,
+      description: draft.description.trim(),
+      priceCents,
+    });
+    setEditing(false);
+  }
+
+  if (editing) {
+    return (
+      <form className="menu-edit-form" onSubmit={save}>
+        <input aria-label="Dish name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required maxLength={80} />
+        <select aria-label="Dish category" value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })}>{categories.filter((name) => name !== 'All').map((name) => <option key={name}>{name}</option>)}</select>
+        <input aria-label="Dish description" value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} maxLength={180} />
+        <input aria-label="Dish price in USD" type="number" min="0.01" step="0.01" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} required />
+        <div><button className="secondary-button" type="submit">Save changes</button><button className="text-button" type="button" onClick={() => setEditing(false)}>Cancel</button></div>
+      </form>
+    );
+  }
+
+  return (
+    <div className={`admin-menu-row ${item.available ? '' : 'unavailable'}`}>
+      <div className="admin-menu-info"><strong>{item.name}</strong><span>{item.category} · {formatMoney(item.price_cents)}</span></div>
+      <div className="admin-menu-actions">
+        <button className="text-button" onClick={() => setEditing(true)}>Edit</button>
+        <button className={`availability-toggle ${item.available ? 'available' : ''}`} onClick={() => onUpdate(item, { available: !item.available })}>{item.available ? 'Available' : 'Sold out'}</button>
+      </div>
+    </div>
+  );
+}
+
+function BillCard({ order, onPayment, onError, onClose }) {
+  const [method, setMethod] = useState('cash');
+  const [amount, setAmount] = useState('');
+  const [splitCount, setSplitCount] = useState('2');
+  const [selectedItems, setSelectedItems] = useState([]);
+  const [busy, setBusy] = useState(false);
+
+  const remainingItems = order.items.filter((item) => item.total_cents > item.paid_cents);
+  const selectedTotal = remainingItems
+    .filter((item) => selectedItems.includes(item.id))
+    .reduce((sum, item) => sum + item.total_cents - item.paid_cents, 0);
+
+  async function record(payments) {
+    setBusy(true);
+    try {
+      await onPayment(order.id, { method, payments });
+      setAmount('');
+      setSelectedItems([]);
+    } catch (error) {
+      onError(error.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function evenShares(total, people) {
+    const base = Math.floor(total / people);
+    const remainder = total % people;
+    return Array.from({ length: people }, (_, index) => ({ amountCents: base + (index < remainder ? 1 : 0) }));
+  }
+
+  return (
+    <article className="bill-card">
+      <div className="bill-heading"><div><strong>Table {order.table_number}</strong><span>Order #{order.id} · {statusLabels[order.status]}</span></div><strong>{formatMoney(order.dueCents)}<small> due</small></strong></div>
+      <div className="bill-lines">
+        {order.items.map((item) => (
+          <label className="bill-line" key={item.id}>
+            <span>{item.quantity}× {item.item_name}<small>{formatMoney(item.total_cents - item.paid_cents)} remaining</small></span>
+            {item.total_cents > item.paid_cents && <input type="checkbox" checked={selectedItems.includes(item.id)} onChange={(event) => setSelectedItems((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} aria-label={`Select ${item.item_name} for payment`} />}
+          </label>
+        ))}
+      </div>
+      <div className="bill-totals"><span>Total {formatMoney(order.totalCents)}</span><span>Paid {formatMoney(order.paidCents)}</span></div>
+      {order.dueCents > 0 ? (
+        <div className="bill-actions">
+          <label className="field-label" htmlFor={`method-${order.id}`}>Payment recorded as</label>
+          <select id={`method-${order.id}`} value={method} onChange={(event) => setMethod(event.target.value)}>
+            <option value="cash">Cash</option><option value="card_terminal">Card on external terminal</option><option value="other">Other external payment</option>
+          </select>
+          <button className="primary-button full-width" disabled={busy} onClick={() => record([{ amountCents: order.dueCents }])}>Record full payment · {formatMoney(order.dueCents)}</button>
+          <div className="split-tools">
+            <div className="split-row">
+              <label htmlFor={`split-${order.id}`}>Split evenly</label>
+              <input id={`split-${order.id}`} type="number" min="2" max="20" value={splitCount} onChange={(event) => setSplitCount(event.target.value)} />
+              <button className="secondary-button" disabled={busy || !Number.isInteger(Number(splitCount)) || Number(splitCount) < 2 || Number(splitCount) > 20} onClick={() => record(evenShares(order.dueCents, Number(splitCount)))}>Record {splitCount || 0} shares</button>
+            </div>
+            <div className="split-row amount-row">
+              <label htmlFor={`amount-${order.id}`}>Custom amount</label>
+              <input id={`amount-${order.id}`} type="number" min="0.01" max={(order.dueCents / 100).toFixed(2)} step="0.01" placeholder="0.00" value={amount} onChange={(event) => setAmount(event.target.value)} />
+              <button className="secondary-button" disabled={busy || !amount || Number(amount) <= 0 || Math.round(Number(amount) * 100) > order.dueCents} onClick={() => record([{ amountCents: Math.round(Number(amount) * 100) }])}>Record amount</button>
+            </div>
+            <button className="text-button" disabled={busy || !selectedItems.length} onClick={() => record([{ itemIds: selectedItems }])}>Record selected items · {formatMoney(selectedTotal)}</button>
+          </div>
+        </div>
+      ) : <div className="paid-message">✓ Fully paid</div>}
+      {order.payments.length > 0 && <details className="payment-history"><summary>Payment history ({order.payments.length})</summary>{order.payments.map((payment) => <div key={payment.id}><span>{new Date(payment.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · {payment.method.replace('_', ' ')}</span><strong>{formatMoney(payment.amount_cents)}</strong></div>)}</details>}
+      {order.status === 'served' && order.dueCents === 0 && <button className="text-button close-order" onClick={onClose}>Close paid order</button>}
+    </article>
   );
 }
 

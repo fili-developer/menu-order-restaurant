@@ -1,13 +1,27 @@
+html {
+  min-width: 320px;
+  min-height: 100%;
+  background: #f7f6f1;
+}
+
 body {
+  min-width: 320px;
+  min-height: 100vh;
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',
-    'Ubuntu', 'Cantarell', 'Fira Sans', 'Droid Sans', 'Helvetica Neue',
-    sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
-code {
-  font-family: source-code-pro, Menlo, Monaco, Consolas, 'Courier New',
-    monospace;
+button, input, select {
+  font: inherit;
+}
+
+*:focus-visible {
+  outline: 3px solid #9db89f;
+  outline-offset: 2px;
+}
+
+::selection {
+  background: #dce8dc;
+  color: #25352d;
 }
