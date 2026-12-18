@@ -13,8 +13,10 @@ jest.mock('./services/api', () => ({
     updateRole: jest.fn(),
     deleteRole: jest.fn(),
     createOrder: jest.fn(),
+    updateOrderStatus: jest.fn(),
     archiveMenuItem: jest.fn(),
     archivePaidOrders: jest.fn(),
+    removeServedOrders: jest.fn(),
     updateMenuItem: jest.fn(),
     updateOrderArchive: jest.fn(),
   },
@@ -154,6 +156,44 @@ test('staff tabs are hidden until sign-in and limited to the assigned role tabs'
 
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Kitchen 0' })).not.toBeInTheDocument());
+});
+
+test('kitchen orders are grouped into status sub-tabs', async () => {
+  const makeOrder = (id, status) => ({
+    id,
+    status,
+    table_number: id,
+    guest_name: '',
+    created_at: '2026-12-18T12:00:00.000Z',
+    items: [{ id, quantity: 1, item_name: `Item ${id}`, notes: '' }],
+  });
+  api.getOrders.mockResolvedValue([
+    makeOrder(1, 'submitted'),
+    makeOrder(2, 'preparing'),
+    makeOrder(3, 'ready'),
+    makeOrder(4, 'served'),
+  ]);
+  api.removeServedOrders.mockResolvedValue({ count: 1, ids: [4] });
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Kitchen 2' }));
+
+  expect(await screen.findByRole('heading', { name: 'Kitchen display' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'New order 1' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'Preparing 1' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'Ready for pickup 1' })).toBeInTheDocument();
+  expect(screen.getByRole('tab', { name: 'Served 1' })).toBeInTheDocument();
+  expect(screen.getByText('Order #1')).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('tab', { name: 'Served 1' }));
+  expect(screen.getByText('Order #4')).toBeInTheDocument();
+  expect(screen.queryByText('Order #1')).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select order #4' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Remove selected (1)' }));
+  expect(screen.getByRole('heading', { name: 'Permanently remove served orders?' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  await waitFor(() => expect(api.removeServedOrders).toHaveBeenCalledWith({ ids: [4] }));
 });
 
 test('staff can create roles and select which tabs the new role can access', async () => {

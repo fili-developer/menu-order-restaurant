@@ -112,10 +112,25 @@ h1 { margin-bottom: 8px; font-family: Georgia, serif; font-size: clamp(32px, 4vw
 .order-status.closed { background: #e9eee9; color: #5a705e; }
 
 .workspace { min-height: 440px; }
+.kitchen-status-tabs { display: flex; gap: 8px; overflow-x: auto; margin: 0 0 18px; padding-bottom: 2px; }
+.kitchen-status-tabs button { flex: 0 0 auto; padding: 8px 12px; border: 1px solid var(--line); border-radius: 20px; background: #fff; color: #758078; font-size: 12px; }
+.kitchen-status-tabs button.active { border-color: var(--green); background: var(--green); color: white; }
+.kitchen-status-tabs button.active .tab-count { background: rgba(255,255,255,.18); color: white; }
 .kitchen-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .ticket-card { padding: 17px; border: 1px solid var(--line); border-top: 3px solid #d4ae6e; border-radius: 8px; background: white; }
 .ticket-card.preparing { border-top-color: #7d96bb; }
 .ticket-card.ready { border-top-color: #76a878; }
+.ticket-card.served { border-top-color: #9b86b6; }
+.served-actions { display: flex; justify-content: flex-end; gap: 10px; margin: -4px 0 16px; }
+.served-select { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--text); font-size: 12px; }
+.served-select input { accent-color: var(--green); }
+.danger-button { padding: 9px 14px; border: 1px solid #a33b32; border-radius: 8px; background: #a33b32; color: #fff; cursor: pointer; }
+.danger-button:disabled { opacity: .55; cursor: not-allowed; }
+.removal-dialog-backdrop { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 20px; background: rgba(24,31,27,.45); }
+.removal-dialog { width: min(440px, 100%); padding: 24px; border-radius: 12px; background: #fff; box-shadow: 0 18px 55px rgba(0,0,0,.24); }
+.removal-dialog h3 { margin: 0 0 10px; }
+.removal-dialog p { color: var(--muted); line-height: 1.5; }
+.removal-dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
 .ticket-top { display: flex; align-items: center; justify-content: space-between; }
 .ticket-time { color: var(--muted); font-size: 10px; }
 .ticket-table { margin-top: 14px; font-family: Georgia, serif; font-size: 22px; font-weight: 600; }

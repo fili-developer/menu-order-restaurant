@@ -41,6 +41,10 @@ export const api = {
   }),
   deleteRole: (id) => request(`/roles/${id}`, { method: 'DELETE' }),
   archivePaidOrders: () => request('/orders/archive-paid', { method: 'POST' }),
+  removeServedOrders: (payload) => request('/orders/served', {
+    method: 'DELETE',
+    body: JSON.stringify(payload),
+  }),
   updateOrderArchive: (id, archived) => request(`/orders/${id}/archive`, {
     method: 'PATCH',
     body: JSON.stringify({ archived }),

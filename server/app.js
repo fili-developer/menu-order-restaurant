@@ -448,6 +448,37 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
     res.json({ count: archivedOrders.length, orders: archivedOrders });
   });
 
+  app.delete('/api/orders/served', (req, res) => {
+    const { all = false, ids } = req.body || {};
+    if (all !== true && (!Array.isArray(ids) || ids.length === 0)) {
+      return sendError(res, 400, 'Choose served orders or request removal of all served orders.');
+    }
+    if (all !== true && ids.some((id) => !Number.isSafeInteger(id) || id < 1)) {
+      return sendError(res, 400, 'Order ids must be positive integers.');
+    }
+
+    const removeIds = all
+      ? db.prepare("SELECT id FROM orders WHERE status = 'served'").all().map((order) => order.id)
+      : [...new Set(ids)];
+    if (!all) {
+      for (const id of removeIds) {
+        const order = db.prepare('SELECT id, status FROM orders WHERE id = ?').get(id);
+        if (!order) return sendError(res, 404, `Order #${id} not found.`);
+        if (order.status !== 'served') return sendError(res, 409, `Only served orders can be removed. Order #${id} is ${order.status}.`);
+      }
+    }
+
+    if (removeIds.length > 0) {
+      const removeOrder = db.prepare('DELETE FROM orders WHERE id = ? AND status = ?');
+      const removeOrders = db.transaction(() => {
+        for (const id of removeIds) removeOrder.run(id, 'served');
+      });
+      removeOrders();
+    }
+    for (const id of removeIds) io.emit('order:deleted', { id });
+    res.json({ count: removeIds.length, ids: removeIds });
+  });
+
   app.patch('/api/orders/:id/archive', (req, res) => {
     const id = Number(req.params.id);
     const order = getOrder(id);

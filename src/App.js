@@ -103,6 +103,10 @@ function App() {
         setNotice(`Your order for table ${updatedOrder.table_number} is ready.`);
       }
     };
+    const onOrderDeleted = ({ id }) => {
+      setOrders((current) => current.filter((order) => order.id !== id));
+      setArchivedOrders((current) => current.filter((order) => order.id !== id));
+    };
     const onMenuUpdated = () => refresh().catch((requestError) => setError(requestError.message));
     const onConnect = () => {
       setRealtimeConnected(true);
@@ -111,12 +115,14 @@ function App() {
     const onDisconnect = () => setRealtimeConnected(false);
     socket.on('order:updated', onOrderUpdated);
     socket.on('order:ready', onOrderUpdated);
+    socket.on('order:deleted', onOrderDeleted);
     socket.on('menu:updated', onMenuUpdated);
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     return () => {
       socket.off('order:updated', onOrderUpdated);
       socket.off('order:ready', onOrderUpdated);
+      socket.off('order:deleted', onOrderDeleted);
       socket.off('menu:updated', onMenuUpdated);
       socket.off('connect', onConnect);
       socket.off('disconnect', onDisconnect);
@@ -219,6 +225,20 @@ function App() {
       setNotice(result.count === 1 ? 'Archived 1 paid bill.' : `Archived ${result.count} paid bills.`);
     } catch (requestError) {
       showError(requestError.message);
+    }
+  }
+
+  async function removeServedOrders(payload) {
+    try {
+      const result = await api.removeServedOrders(payload);
+      const removedIds = new Set(result.ids);
+      setOrders((current) => current.filter((order) => !removedIds.has(order.id)));
+      setError('');
+      setNotice(result.count === 1 ? 'Permanently removed 1 served order.' : `Permanently removed ${result.count} served orders.`);
+      return true;
+    } catch (requestError) {
+      showError(requestError.message);
+      return false;
     }
   }
 
@@ -383,7 +403,7 @@ function App() {
             )}
 
             {view === 'kitchen' && (
-              <KitchenView orders={orders} onStatusChange={updateOrderStatus} />
+              <KitchenView orders={orders} onStatusChange={updateOrderStatus} onRemove={removeServedOrders} />
             )}
 
             {view === 'menu' && (
@@ -584,30 +604,112 @@ function RoleForm({ role, onSave, onCancel }) {
   );
 }
 
-function KitchenView({ orders, onStatusChange }) {
-  const kitchenOrders = orders.filter((order) => ['submitted', 'preparing', 'ready'].includes(order.status));
+function KitchenView({ orders, onStatusChange, onRemove }) {
+  const [activeStatus, setActiveStatus] = useState('submitted');
+  const [selectedIds, setSelectedIds] = useState([]);
+  const [removal, setRemoval] = useState(null);
+  const [removing, setRemoving] = useState(false);
+  const statusTabs = [
+    { status: 'submitted', label: 'New order' },
+    { status: 'preparing', label: 'Preparing' },
+    { status: 'ready', label: 'Ready for pickup' },
+    { status: 'served', label: 'Served' },
+  ];
+  const kitchenOrders = orders.filter((order) => statusTabs.some(({ status }) => status === order.status));
+  const visibleOrders = kitchenOrders.filter((order) => order.status === activeStatus);
+
+  function toggleSelected(orderId) {
+    setSelectedIds((current) => current.includes(orderId)
+      ? current.filter((id) => id !== orderId)
+      : [...current, orderId]);
+  }
+
+  async function confirmRemoval() {
+    if (!removal) return;
+    setRemoving(true);
+    const removed = await onRemove(removal.all ? { all: true } : { ids: removal.ids });
+    setRemoving(false);
+    if (removed) {
+      setRemoval(null);
+      setSelectedIds([]);
+    }
+  }
+
   return (
     <section className="workspace">
       <div className="section-title">
         <div><p className="eyebrow">LIVE ORDER QUEUE</p><h2>Kitchen display</h2></div>
         <span className="item-count">{kitchenOrders.length} active orders</span>
       </div>
-      {kitchenOrders.length === 0 ? <div className="empty-panel large">No active orders. The kitchen is all caught up.</div> : (
+      <div className="kitchen-status-tabs" role="tablist" aria-label="Kitchen order statuses">
+        {statusTabs.map(({ status, label }) => (
+          <button
+            key={status}
+            type="button"
+            role="tab"
+            aria-selected={activeStatus === status}
+            className={activeStatus === status ? 'active' : ''}
+            onClick={() => setActiveStatus(status)}
+          >
+            {label}<span className="tab-count">{kitchenOrders.filter((order) => order.status === status).length}</span>
+          </button>
+        ))}
+      </div>
+      {activeStatus === 'served' && visibleOrders.length > 0 && (
+        <div className="served-actions">
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={selectedIds.length === 0}
+            onClick={() => setRemoval({ all: false, ids: selectedIds })}
+          >
+            Remove selected ({selectedIds.length})
+          </button>
+          <button type="button" className="danger-button" onClick={() => setRemoval({ all: true })}>
+            Remove all served
+          </button>
+        </div>
+      )}
+      {visibleOrders.length === 0 ? <div className="empty-panel large">No {statusLabels[activeStatus].toLowerCase()} orders.</div> : (
         <div className="kitchen-grid">
-          {kitchenOrders.map((order) => {
+          {visibleOrders.map((order) => {
             const nextStatus = { submitted: 'preparing', preparing: 'ready', ready: 'served' }[order.status];
             const actionLabel = { submitted: 'Start preparing', preparing: 'Mark ready', ready: 'Mark served' }[order.status];
             return (
               <article className={`ticket-card ${order.status}`} key={order.id}>
+                {order.status === 'served' && (
+                  <label className="served-select">
+                    <input
+                      type="checkbox"
+                      checked={selectedIds.includes(order.id)}
+                      onChange={() => toggleSelected(order.id)}
+                    />
+                    Select order #{order.id}
+                  </label>
+                )}
                 <div className="ticket-top"><span className={`order-status ${order.status}`}>{statusLabels[order.status]}</span><span className="ticket-time">{new Date(order.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></div>
                 <div className="ticket-table">Table {order.table_number}<span>Order #{order.id}</span></div>
                 {order.guest_name && <p className="ticket-guest">For {order.guest_name}</p>}
                 <ul className="ticket-items">{order.items.map((item) => <li key={item.id}><strong>{item.quantity}×</strong><span>{item.item_name}{item.notes && <small>{item.notes}</small>}</span></li>)}</ul>
-                <button className="primary-button full-width" onClick={() => onStatusChange(order, nextStatus)}>{actionLabel} <span>→</span></button>
+                {nextStatus && <button className="primary-button full-width" onClick={() => onStatusChange(order, nextStatus)}>{actionLabel} <span>→</span></button>}
                 {['submitted', 'preparing'].includes(order.status) && <button className="text-button" onClick={() => onStatusChange(order, 'cancelled')}>Cancel order</button>}
               </article>
             );
           })}
+        </div>
+      )}
+      {removal && (
+        <div className="removal-dialog-backdrop" role="presentation">
+          <div className="removal-dialog" role="dialog" aria-modal="true" aria-labelledby="removal-title">
+            <h3 id="removal-title">Permanently remove served orders?</h3>
+            <p>This cannot be undone. The selected served order records and related data will be removed from the database.</p>
+            <div className="removal-dialog-actions">
+              <button type="button" className="secondary-button" disabled={removing} onClick={() => setRemoval(null)}>Cancel</button>
+              <button type="button" className="danger-button" disabled={removing} onClick={confirmRemoval}>
+                {removing ? 'Removing…' : 'Continue'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>

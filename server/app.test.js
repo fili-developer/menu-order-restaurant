@@ -412,3 +412,53 @@ test('sold-out menu items cannot be ordered and item-based payments cannot be du
   });
   assert.equal(duplicate.status, 409);
 });
+
+test('served orders can be permanently removed individually or all at once', async () => {
+  const { data: menu } = await request('/api/menu');
+  const createOrder = async (tableNumber) => {
+    const created = await request('/api/orders', {
+      method: 'POST',
+      body: { tableNumber, items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+    });
+    for (const status of ['preparing', 'ready', 'served']) {
+      await request(`/api/orders/${created.data.id}/status`, {
+        method: 'PATCH',
+        body: { status },
+      });
+    }
+    return created.data;
+  };
+  const first = await createOrder('10');
+  const second = await createOrder('11');
+
+  const removed = await request('/api/orders/served', {
+    method: 'DELETE',
+    body: { ids: [first.id] },
+  });
+  assert.equal(removed.status, 200);
+  assert.deepEqual(removed.data.ids, [first.id]);
+
+  const { data: activeOrders } = await request('/api/orders');
+  assert.equal(activeOrders.some((order) => order.id === first.id), false);
+  assert.equal(activeOrders.some((order) => order.id === second.id), true);
+
+  const removedAll = await request('/api/orders/served', {
+    method: 'DELETE',
+    body: { all: true },
+  });
+  assert.equal(removedAll.status, 200);
+  assert.deepEqual(removedAll.data.ids, [second.id]);
+});
+
+test('removing a non-served order is rejected', async () => {
+  const { data: menu } = await request('/api/menu');
+  const created = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '12', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+  });
+  const removed = await request('/api/orders/served', {
+    method: 'DELETE',
+    body: { ids: [created.data.id] },
+  });
+  assert.equal(removed.status, 409);
+});
