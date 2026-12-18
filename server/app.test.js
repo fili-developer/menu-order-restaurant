@@ -382,6 +382,43 @@ test('bulk bill cleanup archives only closed paid bills and allows restoring his
   assert.equal(restoredActiveOrders.some((order) => order.id === paidOrder.id), true);
 });
 
+test('permanent archived bill removal deletes bill records and rejects non-archived bills', async () => {
+  const { data: menu } = await request('/api/menu');
+  const { data: archivedOrder } = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '9', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+  });
+  for (const status of ['preparing', 'ready', 'served']) {
+    await request(`/api/orders/${archivedOrder.id}/status`, { method: 'PATCH', body: { status } });
+  }
+  await request(`/api/orders/${archivedOrder.id}/payments`, {
+    method: 'POST',
+    body: { method: 'cash', payments: [{ amountCents: archivedOrder.totalCents }] },
+  });
+  await request(`/api/orders/${archivedOrder.id}/status`, { method: 'PATCH', body: { status: 'closed' } });
+  await request(`/api/orders/${archivedOrder.id}/archive`, {
+    method: 'PATCH',
+    body: { archived: true },
+  });
+
+  const rejected = await request('/api/orders/archived', {
+    method: 'DELETE',
+    body: { all: false, ids: [archivedOrder.id + 1000] },
+  });
+  assert.equal(rejected.status, 409);
+
+  const removed = await request('/api/orders/archived', {
+    method: 'DELETE',
+    body: { all: false, ids: [archivedOrder.id] },
+  });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.count, 1);
+  assert.equal(application.db.prepare('SELECT COUNT(*) AS count FROM orders WHERE id = ?').get(archivedOrder.id).count, 0);
+  assert.equal(application.db.prepare('SELECT COUNT(*) AS count FROM order_items WHERE order_id = ?').get(archivedOrder.id).count, 0);
+  assert.equal(application.db.prepare('SELECT COUNT(*) AS count FROM payments WHERE order_id = ?').get(archivedOrder.id).count, 0);
+  assert.equal(application.db.prepare('SELECT COUNT(*) AS count FROM payment_allocations').get().count, 0);
+});
+
 test('sold-out menu items cannot be ordered and item-based payments cannot be duplicated', async () => {
   const { data: menu } = await request('/api/menu');
   await request(`/api/menu/${menu[0].id}`, {

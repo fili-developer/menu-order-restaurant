@@ -228,6 +228,14 @@ function App() {
     }
   }
 
+  async function permanentlyRemoveArchivedOrders(payload) {
+    const result = await api.removeArchivedOrders(payload);
+    const removedIds = new Set(payload.all ? archivedOrders.map((order) => order.id) : payload.ids);
+    setArchivedOrders((current) => current.filter((order) => !removedIds.has(order.id)));
+    setError('');
+    setNotice(result.count === 1 ? 'Permanently removed 1 archived bill.' : `Permanently removed ${result.count} archived bills.`);
+  }
+
   async function removeServedOrders(payload) {
     try {
       const result = await api.removeServedOrders(payload);
@@ -425,6 +433,7 @@ function App() {
                 onOrderStatusChange={updateOrderStatus}
                 onArchiveOrder={archiveOrder}
                 onArchivePaidOrders={archivePaidOrders}
+                onPermanentRemove={permanentlyRemoveArchivedOrders}
                 onPayment={(orderId, payload) => api.recordPayments(orderId, payload).then(({ order }) => {
                   setOrders((current) => upsertOrder(current, order));
                   setError('');
@@ -778,6 +787,7 @@ function BillManagementView({
   onOrderStatusChange,
   onArchiveOrder,
   onArchivePaidOrders,
+  onPermanentRemove,
   onPayment,
   onError,
 }) {
@@ -786,6 +796,13 @@ function BillManagementView({
   const [billTab, setBillTab] = useState('open');
   const [archivingAll, setArchivingAll] = useState(false);
   const [pendingArchiveId, setPendingArchiveId] = useState(null);
+  const [selectedArchivedIds, setSelectedArchivedIds] = useState([]);
+  const [removal, setRemoval] = useState(null);
+  const [removing, setRemoving] = useState(false);
+
+  useEffect(() => {
+    setSelectedArchivedIds((current) => current.filter((id) => archivedOrders.some((order) => order.id === id)));
+  }, [archivedOrders]);
 
   async function archiveAllPaidOrders() {
     setArchivingAll(true);
@@ -797,6 +814,25 @@ function BillManagementView({
     setPendingArchiveId(order.id);
     await onArchiveOrder(order, archived);
     setPendingArchiveId(null);
+  }
+
+  function toggleSelectedArchived(id) {
+    setSelectedArchivedIds((current) => (
+      current.includes(id) ? current.filter((selectedId) => selectedId !== id) : [...current, id]
+    ));
+  }
+
+  async function confirmPermanentRemoval() {
+    setRemoving(true);
+    try {
+      await onPermanentRemove(removal);
+      setSelectedArchivedIds([]);
+      setRemoval(null);
+    } catch (requestError) {
+      onError(requestError.message);
+    } finally {
+      setRemoving(false);
+    }
   }
 
   return (
@@ -869,7 +905,27 @@ function BillManagementView({
             )}
           </section>
           <section className="manage-panel archived-bills-panel">
-            <div className="panel-heading"><div><h3>Archived bill history</h3><p>{archivedOrders.length} archived bills · records are retained</p></div></div>
+            <div className="panel-heading">
+              <div><h3>Archived bill history</h3><p>{archivedOrders.length} archived bills · records can be permanently removed</p></div>
+              {archivedOrders.length > 0 && (
+                <div className="permanent-removal-actions">
+                  <button
+                    className="danger-button"
+                    disabled={removing}
+                    onClick={() => setRemoval({ all: true })}
+                  >
+                    Remove all permanently
+                  </button>
+                  <button
+                    className="danger-button"
+                    disabled={removing || selectedArchivedIds.length === 0}
+                    onClick={() => setRemoval({ all: false, ids: selectedArchivedIds })}
+                  >
+                    Remove selected permanently ({selectedArchivedIds.length})
+                  </button>
+                </div>
+              )}
+            </div>
             {archivedOrders.length === 0 ? (
               <div className="empty-panel">Archived bills will appear here.</div>
             ) : (
@@ -881,6 +937,10 @@ function BillManagementView({
                     actionLabel="Restore"
                     busy={pendingArchiveId === order.id}
                     onAction={() => setOrderArchived(order, false)}
+                    selectable
+                    selected={selectedArchivedIds.includes(order.id)}
+                    onSelect={() => toggleSelectedArchived(order.id)}
+                    onPermanentRemove={() => setRemoval({ all: false, ids: [order.id] })}
                   />
                 ))}
               </div>
@@ -888,19 +948,45 @@ function BillManagementView({
           </section>
         </div>
       )}
+      {removal && (
+        <div className="removal-dialog-backdrop" role="presentation">
+          <div className="removal-dialog" role="dialog" aria-modal="true" aria-labelledby="permanent-bill-removal-title">
+            <h3 id="permanent-bill-removal-title">Permanently remove archived bills?</h3>
+            <p>This cannot be undone. The bills and all related orders, items, payments, and payment allocations will be permanently removed.</p>
+            <div className="removal-dialog-actions">
+              <button type="button" className="secondary-button" disabled={removing} onClick={() => setRemoval(null)}>Cancel</button>
+              <button type="button" className="danger-button" disabled={removing} onClick={confirmPermanentRemoval}>
+                {removing ? 'Removing…' : 'Continue'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
 
-function BillHistoryRow({ order, actionLabel, busy, onAction }) {
+function BillHistoryRow({ order, actionLabel, busy, onAction, selectable = false, selected = false, onSelect, onPermanentRemove }) {
   return (
-    <div className="archived-bill-row">
+    <div className={`archived-bill-row ${selectable ? 'selectable' : ''}`}>
+      {selectable && (
+        <label className="archived-bill-select">
+          <input type="checkbox" checked={selected} onChange={onSelect} aria-label={`Select bill #${order.id}`} />
+        </label>
+      )}
       <div>
         <strong>Table {order.table_number} · Bill #{order.id}</strong>
         <span>Order from {new Date(order.created_at).toLocaleDateString()}</span>
       </div>
       <strong>{formatMoney(order.totalCents)}</strong>
-      <button className="secondary-button" disabled={busy} onClick={onAction}>{busy ? 'Saving…' : actionLabel}</button>
+      {selectable ? (
+        <div className="archived-bill-actions">
+          <button className="secondary-button" disabled={busy} onClick={onAction}>{busy ? 'Saving…' : actionLabel}</button>
+          <button className="danger-button" onClick={onPermanentRemove}>Remove permanently</button>
+        </div>
+      ) : (
+        <button className="secondary-button" disabled={busy} onClick={onAction}>{busy ? 'Saving…' : actionLabel}</button>
+      )}
     </div>
   );
 }

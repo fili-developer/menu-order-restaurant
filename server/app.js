@@ -488,6 +488,37 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
     res.json({ count: removeIds.length, ids: removeIds, billsPreserved: true });
   });
 
+  app.delete('/api/orders/archived', (req, res) => {
+    const { all = false, ids } = req.body || {};
+    if (all !== true && (!Array.isArray(ids) || ids.length === 0)) {
+      return sendError(res, 400, 'Choose archived bills or request removal of all archived bills.');
+    }
+    if (all !== true && ids.some((id) => !Number.isSafeInteger(id) || id < 1)) {
+      return sendError(res, 400, 'Archived bill ids must be positive integers.');
+    }
+
+    const removeIds = all
+      ? db.prepare('SELECT id FROM orders WHERE archived_at IS NOT NULL').all().map((order) => order.id)
+      : [...new Set(ids)];
+    if (!all) {
+      const nonArchived = removeIds.filter((id) => {
+        const order = db.prepare('SELECT archived_at FROM orders WHERE id = ?').get(id);
+        return !order || order.archived_at === null;
+      });
+      if (nonArchived.length > 0) {
+        return sendError(res, 409, 'Only archived bills can be permanently removed.');
+      }
+    }
+
+    const deleteOrder = db.prepare('DELETE FROM orders WHERE id = ? AND archived_at IS NOT NULL');
+    const permanentlyRemove = db.transaction(() => {
+      for (const id of removeIds) deleteOrder.run(id);
+    });
+    permanentlyRemove();
+    for (const id of removeIds) io.emit('order:deleted', { id });
+    res.json({ count: removeIds.length, ids: removeIds });
+  });
+
   app.patch('/api/orders/:id/archive', (req, res) => {
     const id = Number(req.params.id);
     const order = getOrder(id);

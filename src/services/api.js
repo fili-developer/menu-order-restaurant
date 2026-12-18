@@ -49,6 +49,10 @@ export const api = {
     method: 'PATCH',
     body: JSON.stringify({ archived }),
   }),
+  removeArchivedOrders: (payload) => request('/orders/archived', {
+    method: 'DELETE',
+    body: JSON.stringify(payload),
+  }),
   createOrder: (order) => request('/orders', { method: 'POST', body: JSON.stringify(order) }),
   updateOrderStatus: (id, status) => request(`/orders/${id}/status`, {
     method: 'PATCH',

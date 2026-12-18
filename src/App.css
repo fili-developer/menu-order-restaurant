@@ -219,6 +219,10 @@ h1 { margin-bottom: 8px; font-family: Georgia, serif; font-size: clamp(32px, 4vw
 .bill-cleanup-panel, .archived-bills-panel { margin-top: 16px; }
 .archived-bill-list { display: grid; }
 .archived-bill-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 14px; align-items: center; padding: 11px 0; border-top: 1px solid #f0f0eb; }
+.archived-bill-row.selectable { grid-template-columns: auto minmax(0, 1fr) auto auto; }
+.archived-bill-select { display: flex; align-items: center; }
+.archived-bill-actions { display: flex; gap: 8px; }
+.permanent-removal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .archived-bill-row > div strong, .archived-bill-row > div span { display: block; }
 .archived-bill-row > div strong { margin-bottom: 4px; font-size: 11px; }
 .archived-bill-row > div span { color: var(--muted); font-size: 10px; }
@@ -255,6 +259,9 @@ h1 { margin-bottom: 8px; font-family: Georgia, serif; font-size: clamp(32px, 4vw
   .split-row { grid-template-columns: minmax(75px, 1fr) 50px auto; gap: 5px; }
   .split-row .secondary-button { padding: 7px; font-size: 9px; }
   .archived-bill-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .archived-bill-row.selectable { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .archived-bill-actions { grid-column: 1 / -1; }
+  .permanent-removal-actions { width: 100%; justify-content: flex-start; }
   .archived-bill-row > button { grid-column: 1 / -1; }
   .footer { padding: 17px 5vw; }
 }

@@ -17,6 +17,7 @@ jest.mock('./services/api', () => ({
     archiveMenuItem: jest.fn(),
     archivePaidOrders: jest.fn(),
     removeServedOrders: jest.fn(),
+    removeArchivedOrders: jest.fn(),
     updateMenuItem: jest.fn(),
     updateOrderArchive: jest.fn(),
   },
@@ -72,6 +73,7 @@ beforeEach(() => {
   });
   api.archiveMenuItem.mockImplementation(async () => ({ ...menuItem, archived: true }));
   api.archivePaidOrders.mockResolvedValue({ count: 0, orders: [] });
+  api.removeArchivedOrders.mockResolvedValue({ count: 0, ids: [] });
   api.updateMenuItem.mockImplementation(async (_id, changes) => ({ ...menuItem, ...changes }));
   api.updateOrderArchive.mockImplementation(async (_id, archived) => ({ archived_at: archived ? '2026-01-01' : null }));
 });
@@ -273,4 +275,31 @@ test('staff can archive paid bills and restore them from bill history', async ()
   fireEvent.click(screen.getByRole('button', { name: 'Restore' }));
   await waitFor(() => expect(api.updateOrderArchive).toHaveBeenCalledWith(44, false));
   expect(await screen.findByRole('button', { name: 'Archive all (1)' })).toBeInTheDocument();
+});
+
+test('staff can permanently remove archived bills only after confirmation', async () => {
+  const archivedBill = {
+    id: 45,
+    table_number: '3',
+    status: 'closed',
+    archived_at: '2026-12-17T11:00:00.000Z',
+    created_at: '2026-12-17T10:00:00.000Z',
+    totalCents: 1200,
+    paidCents: 1200,
+    dueCents: 0,
+    items: [],
+    payments: [],
+  };
+  api.getArchivedOrders.mockResolvedValue([archivedBill]);
+  api.removeArchivedOrders.mockResolvedValue({ count: 1, ids: [45] });
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: /Bill management/ }));
+  fireEvent.click(screen.getByRole('tab', { name: /Archive bills/ }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Remove all permanently' }));
+  expect(await screen.findByRole('heading', { name: 'Permanently remove archived bills?' })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+
+  await waitFor(() => expect(api.removeArchivedOrders).toHaveBeenCalledWith({ all: true }));
+  await waitFor(() => expect(screen.queryByText(/Bill #45/)).not.toBeInTheDocument());
 });
