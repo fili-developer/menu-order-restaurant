@@ -232,7 +232,10 @@ function App() {
     try {
       const result = await api.removeServedOrders(payload);
       const removedIds = new Set(result.ids);
-      setOrders((current) => current.filter((order) => !removedIds.has(order.id)));
+      const removedAt = new Date().toISOString();
+      setOrders((current) => current.map((order) => removedIds.has(order.id)
+        ? { ...order, kitchen_removed_at: removedAt }
+        : order));
       setError('');
       setNotice(result.count === 1 ? 'Permanently removed 1 served order.' : `Permanently removed ${result.count} served orders.`);
       return true;
@@ -615,7 +618,8 @@ function KitchenView({ orders, onStatusChange, onRemove }) {
     { status: 'ready', label: 'Ready for pickup' },
     { status: 'served', label: 'Served' },
   ];
-  const kitchenOrders = orders.filter((order) => statusTabs.some(({ status }) => status === order.status));
+  const kitchenOrders = orders.filter((order) => !order.kitchen_removed_at
+    && statusTabs.some(({ status }) => status === order.status));
   const visibleOrders = kitchenOrders.filter((order) => order.status === activeStatus);
 
   function toggleSelected(orderId) {
@@ -702,7 +706,7 @@ function KitchenView({ orders, onStatusChange, onRemove }) {
         <div className="removal-dialog-backdrop" role="presentation">
           <div className="removal-dialog" role="dialog" aria-modal="true" aria-labelledby="removal-title">
             <h3 id="removal-title">Permanently remove served orders?</h3>
-            <p>This cannot be undone. The selected served order records and related data will be removed from the database.</p>
+            <p>This cannot be undone. Served order cards will be permanently removed; bills and payment records will remain in the database.</p>
             <div className="removal-dialog-actions">
               <button type="button" className="secondary-button" disabled={removing} onClick={() => setRemoval(null)}>Cancel</button>
               <button type="button" className="danger-button" disabled={removing} onClick={confirmRemoval}>

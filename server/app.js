@@ -137,7 +137,8 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
       status TEXT NOT NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
-      archived_at TEXT
+      archived_at TEXT,
+      kitchen_removed_at TEXT
     );
     CREATE TABLE IF NOT EXISTS order_items (
       id INTEGER PRIMARY KEY,
@@ -177,6 +178,9 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
   const orderColumns = db.prepare('PRAGMA table_info(orders)').all();
   if (!orderColumns.some((column) => column.name === 'archived_at')) {
     db.exec('ALTER TABLE orders ADD COLUMN archived_at TEXT');
+  }
+  if (!orderColumns.some((column) => column.name === 'kitchen_removed_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN kitchen_removed_at TEXT');
   }
 
   const menuCount = db.prepare('SELECT COUNT(*) AS count FROM menu_items').get().count;
@@ -458,7 +462,7 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
     }
 
     const removeIds = all
-      ? db.prepare("SELECT id FROM orders WHERE status = 'served'").all().map((order) => order.id)
+      ? db.prepare("SELECT id FROM orders WHERE status = 'served' AND kitchen_removed_at IS NULL").all().map((order) => order.id)
       : [...new Set(ids)];
     if (!all) {
       for (const id of removeIds) {
@@ -468,15 +472,20 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
       }
     }
 
-    if (removeIds.length > 0) {
-      const removeOrder = db.prepare('DELETE FROM orders WHERE id = ? AND status = ?');
-      const removeOrders = db.transaction(() => {
-        for (const id of removeIds) removeOrder.run(id, 'served');
-      });
-      removeOrders();
+    const removedAt = new Date().toISOString();
+    const hideFromKitchen = db.prepare(`
+      UPDATE orders SET kitchen_removed_at = ?, updated_at = ?
+      WHERE id = ? AND status = 'served'
+    `);
+    const hideOrders = db.transaction(() => {
+      for (const id of removeIds) hideFromKitchen.run(removedAt, removedAt, id);
+    });
+    hideOrders();
+    for (const id of removeIds) {
+      const updated = getOrder(id);
+      io.emit('order:updated', updated);
     }
-    for (const id of removeIds) io.emit('order:deleted', { id });
-    res.json({ count: removeIds.length, ids: removeIds });
+    res.json({ count: removeIds.length, ids: removeIds, billsPreserved: true });
   });
 
   app.patch('/api/orders/:id/archive', (req, res) => {

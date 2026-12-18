@@ -430,6 +430,10 @@ test('served orders can be permanently removed individually or all at once', asy
   };
   const first = await createOrder('10');
   const second = await createOrder('11');
+  await request(`/api/orders/${first.id}/payments`, {
+    method: 'POST',
+    body: { method: 'cash', payments: [{ itemIds: [first.items[0].id] }] },
+  });
 
   const removed = await request('/api/orders/served', {
     method: 'DELETE',
@@ -437,9 +441,14 @@ test('served orders can be permanently removed individually or all at once', asy
   });
   assert.equal(removed.status, 200);
   assert.deepEqual(removed.data.ids, [first.id]);
+  assert.equal(removed.data.billsPreserved, true);
+  assert.ok(application.db.prepare('SELECT kitchen_removed_at FROM orders WHERE id = ?').get(first.id).kitchen_removed_at);
+  assert.ok(application.db.prepare('SELECT id FROM orders WHERE id = ?').get(first.id));
+  assert.equal(application.db.prepare('SELECT COUNT(*) AS count FROM order_items WHERE order_id = ?').get(first.id).count, 1);
+  assert.equal(application.db.prepare('SELECT COUNT(*) AS count FROM payments WHERE order_id = ?').get(first.id).count, 1);
 
   const { data: activeOrders } = await request('/api/orders');
-  assert.equal(activeOrders.some((order) => order.id === first.id), false);
+  assert.equal(activeOrders.some((order) => order.id === first.id), true);
   assert.equal(activeOrders.some((order) => order.id === second.id), true);
 
   const removedAll = await request('/api/orders/served', {
@@ -448,6 +457,7 @@ test('served orders can be permanently removed individually or all at once', asy
   });
   assert.equal(removedAll.status, 200);
   assert.deepEqual(removedAll.data.ids, [second.id]);
+  assert.equal(application.db.prepare('SELECT COUNT(*) AS count FROM order_items WHERE order_id = ?').get(second.id).count, 1);
 });
 
 test('removing a non-served order is rejected', async () => {
