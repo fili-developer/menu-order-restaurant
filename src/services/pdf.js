@@ -1,3 +1,5 @@
+import { appName } from '../config/appName';
+
 function pdfText(value) {
   return String(value ?? '')
     .normalize('NFKD')
@@ -20,7 +22,7 @@ function billLines(order) {
   const items = Array.isArray(order.items) ? order.items : [];
   const status = statusLabels[order.status] || order.status || 'Unknown';
   const lines = [
-    'Juniper Table & Kitchen',
+    appName,
     `Status: ${status}`,
     '',
     `Bill #${order.id}`,

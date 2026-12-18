@@ -24,7 +24,7 @@ npm run test:server
 npm run build
 ```
 
-To use a different API origin for the frontend, set `REACT_APP_API_URL`. To use another database file, set `DB_PATH`. The API listens on `PORT` (default `3001`); set `CLIENT_ORIGIN` when the browser app is hosted on another origin.
+To use a different API origin for the frontend, set `REACT_APP_API_URL`. Set `REACT_APP_APP_NAME` to customize the restaurant app name (default: `Juniper Table & Kitchen`). To use another database file, set `DB_PATH`. The API listens on `PORT` (default `3001`); set `CLIENT_ORIGIN` when the browser app is hosted on another origin.
 
 ## Included workflows
 

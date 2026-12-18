@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './App.css';
 import { api, formatMoney, socket } from './services/api';
 import { downloadBillsPdf } from './services/pdf';
+import { appName } from './config/appName';
 
 const categories = ['All', 'Starters', 'Mains', 'Desserts', 'Drinks'];
 const staffTabs = [
@@ -33,6 +34,10 @@ function sortMenu(items) {
 }
 
 function App() {
+  useEffect(() => {
+    document.title = appName;
+  }, []);
+
   const [view, setView] = useState('order');
   const [menu, setMenu] = useState([]);
   const [managedMenu, setManagedMenu] = useState([]);
@@ -318,9 +323,9 @@ function App() {
   return (
     <div className="app-shell">
       <header className="topbar">
-        <a className="brand" href="/" aria-label="Juniper Table home">
-          <span className="brand-mark">J</span>
-          <span><strong>juniper</strong><small>TABLE & KITCHEN</small></span>
+        <a className="brand" href="/" aria-label={`${appName} home`}>
+          <span className="brand-mark">{appName.charAt(0).toUpperCase()}</span>
+          <span><strong>{appName}</strong></span>
         </a>
         <div className="topbar-actions">
           {activeRole && <span className="signed-in-user">{activeRole.user} · {activeRole.role}</span>}
@@ -333,7 +338,7 @@ function App() {
         <div className="page-heading">
           <div>
             <p className="eyebrow">A GOOD MEAL STARTS HERE</p>
-            <h1>Welcome to Juniper</h1>
+            <h1>Welcome to {appName}</h1>
             <p className="muted">Fresh from our kitchen, made for your table.</p>
           </div>
           <div className="date-chip">{new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}<span> · </span>Today&apos;s menu</div>
@@ -454,7 +459,7 @@ function App() {
           </>
         )}
       </main>
-      <footer className="footer"><span>JUNIPER TABLE & KITCHEN</span><span>Good food, shared well.</span></footer>
+      <footer className="footer"><span>{appName.toUpperCase()}</span><span>Good food, shared well.</span></footer>
     </div>
   );
 }
