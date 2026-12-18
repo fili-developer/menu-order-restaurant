@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import { api, formatMoney, socket } from './services/api';
 
@@ -40,6 +40,7 @@ function App() {
   const [roles, setRoles] = useState([]);
   const [activeRoleId, setActiveRoleId] = useState(null);
   const [cart, setCart] = useState([]);
+  const nextCartLineId = useRef(0);
   const [tableNumber, setTableNumber] = useState('1');
   const [guestName, setGuestName] = useState('');
   const [category, setCategory] = useState('All');
@@ -138,24 +139,19 @@ function App() {
   }
 
   function addToCart(item) {
-    setCart((current) => {
-      const existing = current.find((entry) => entry.menuItemId === item.id);
-      return existing
-        ? current.map((entry) => entry.menuItemId === item.id
-          ? { ...entry, quantity: entry.quantity + 1 }
-          : entry)
-        : [...current, {
-          menuItemId: item.id,
-          name: item.name,
-          priceCents: item.price_cents,
-          quantity: 1,
-        }];
-    });
+    nextCartLineId.current += 1;
+    setCart((current) => [...current, {
+      cartLineId: nextCartLineId.current,
+      menuItemId: item.id,
+      name: item.name,
+      priceCents: item.price_cents,
+      quantity: 1,
+    }]);
   }
 
-  function changeQuantity(menuItemId, change) {
+  function changeQuantity(cartLineId, change) {
     setCart((current) => current
-      .map((item) => item.menuItemId === menuItemId
+      .map((item) => item.cartLineId === cartLineId
         ? { ...item, quantity: item.quantity + change }
         : item)
       .filter((item) => item.quantity > 0));
@@ -368,12 +364,12 @@ function App() {
                     <input id="guest-name" value={guestName} onChange={(event) => setGuestName(event.target.value)} placeholder="Name for your order" maxLength={60} />
                     <div className="cart-items">
                       {cart.length === 0 ? <div className="cart-empty"><span>♧</span><p>Your order is waiting for something delicious.</p></div> : cart.map((item) => (
-                        <div className="cart-row" key={item.menuItemId}>
+                        <div className="cart-row" key={item.cartLineId}>
                           <div><strong>{item.name}</strong><small>{formatMoney(item.priceCents)} each</small></div>
                           <div className="quantity-control">
-                            <button type="button" onClick={() => changeQuantity(item.menuItemId, -1)} aria-label={`Remove one ${item.name}`}>−</button>
+                            <button type="button" onClick={() => changeQuantity(item.cartLineId, -1)} aria-label={`Remove one ${item.name}`}>−</button>
                             <span>{item.quantity}</span>
-                            <button type="button" onClick={() => changeQuantity(item.menuItemId, 1)} aria-label={`Add one ${item.name}`}>+</button>
+                            <button type="button" onClick={() => changeQuantity(item.cartLineId, 1)} aria-label={`Add one ${item.name}`}>+</button>
                           </div>
                         </div>
                       ))}
@@ -904,7 +900,7 @@ function BillCard({ order, onPayment, onError, onClose }) {
           <select id={`method-${order.id}`} value={method} onChange={(event) => setMethod(event.target.value)}>
             <option value="cash">Cash</option><option value="card_terminal">Card on external terminal</option><option value="other">Other external payment</option>
           </select>
-          <button className="primary-button full-width" disabled={busy} onClick={() => record([{ amountCents: order.dueCents }])}>Record full payment · {formatMoney(order.dueCents)}</button>
+          <button className="primary-button full-width" disabled={busy} onClick={() => record([{ amountCents: order.dueCents }])}>Pay all items in ticket · {formatMoney(order.dueCents)}</button>
           <div className="split-tools">
             <div className="split-row">
               <label htmlFor={`split-${order.id}`}>Split evenly</label>
@@ -916,7 +912,7 @@ function BillCard({ order, onPayment, onError, onClose }) {
               <input id={`amount-${order.id}`} type="number" min="0.01" max={(order.dueCents / 100).toFixed(2)} step="0.01" placeholder="0.00" value={amount} onChange={(event) => setAmount(event.target.value)} />
               <button className="secondary-button" disabled={busy || !amount || Number(amount) <= 0 || Math.round(Number(amount) * 100) > order.dueCents} onClick={() => record([{ amountCents: Math.round(Number(amount) * 100) }])}>Record amount</button>
             </div>
-            <button className="text-button" disabled={busy || !selectedItems.length} onClick={() => record([{ itemIds: selectedItems }])}>Record selected items · {formatMoney(selectedTotal)}</button>
+            <button className="secondary-button" disabled={busy || !selectedItems.length} onClick={() => record([{ itemIds: selectedItems }])}>Pay selected items in ticket · {formatMoney(selectedTotal)}</button>
           </div>
         </div>
       ) : <div className="paid-message">✓ Fully paid</div>}

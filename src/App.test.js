@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
 
 jest.mock('./services/api', () => ({
@@ -89,6 +89,23 @@ test('guests can add a menu item and send the order to the kitchen', async () =>
   expect(await screen.findByRole('status')).toHaveTextContent('Order #17 sent to the kitchen.');
   expect(screen.queryByRole('heading', { name: 'Order #17: New order' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Kitchen 1' })).toBeInTheDocument();
+});
+
+test('repeated menu selections create separate cart entries', async () => {
+  render(<App />);
+
+  const addButton = await screen.findByRole('button', { name: /add roasted tomato soup to order/i });
+  fireEvent.click(addButton);
+  fireEvent.click(addButton);
+
+  const addOneButtons = screen.getAllByRole('button', { name: 'Add one Roasted tomato soup' });
+  const rows = addOneButtons.map((button) => button.closest('.cart-row'));
+  expect(rows).toHaveLength(2);
+  expect(rows.map((row) => within(row).getByText('1'))).toHaveLength(2);
+
+  fireEvent.click(addOneButtons[0]);
+  expect(within(rows[0]).getByText('2')).toBeInTheDocument();
+  expect(within(rows[1]).getByText('1')).toBeInTheDocument();
 });
 
 test('staff can remove a dish from the guest menu and restore it from the archive', async () => {
