@@ -223,6 +223,9 @@ h1 { margin-bottom: 8px; font-family: Georgia, serif; font-size: clamp(32px, 4vw
 .archived-bill-select { display: flex; align-items: center; }
 .archived-bill-actions { display: flex; gap: 8px; }
 .permanent-removal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.print-bill-actions { display: flex; gap: 8px; }
+.print-bill-row { grid-template-columns: auto minmax(0, 1fr) auto; }
+
 .archived-bill-row > div strong, .archived-bill-row > div span { display: block; }
 .archived-bill-row > div strong { margin-bottom: 4px; font-size: 11px; }
 .archived-bill-row > div span { color: var(--muted); font-size: 10px; }

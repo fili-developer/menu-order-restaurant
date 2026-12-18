@@ -243,6 +243,35 @@ test('bill management has separate open and archive sub-tabs', async () => {
   expect(screen.getByText('No open bills right now.')).toBeInTheDocument();
 });
 
+test('staff can print all bills or selected bills at any status', async () => {
+  const bills = [
+    { id: 51, table_number: '1', status: 'submitted', created_at: '2026-12-18T10:00:00.000Z', totalCents: 1000, paidCents: 0, dueCents: 1000, items: [], payments: [] },
+    { id: 52, table_number: '2', status: 'cancelled', created_at: '2026-12-18T10:00:00.000Z', totalCents: 800, paidCents: 0, dueCents: 800, items: [], payments: [] },
+  ];
+  api.getOrders.mockResolvedValue(bills);
+  api.getArchivedOrders.mockResolvedValue([
+    { id: 53, table_number: '3', status: 'closed', created_at: '2026-12-18T10:00:00.000Z', totalCents: 1200, paidCents: 1200, dueCents: 0, items: [], payments: [] },
+  ]);
+  URL.createObjectURL = jest.fn(() => 'blob:test');
+  URL.revokeObjectURL = jest.fn();
+  jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
+  render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: /Bill management/ }));
+  fireEvent.click(screen.getByRole('tab', { name: /Print bills/ }));
+
+  expect(await screen.findByText(/New order/)).toBeInTheDocument();
+  expect(screen.getByText(/Cancelled/)).toBeInTheDocument();
+  expect(screen.getByText(/Paid & closed/)).toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select bill #51 for printing' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Print selected (1)' }));
+  expect(URL.createObjectURL).toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Print all (3)' }));
+  expect(URL.createObjectURL).toHaveBeenCalledTimes(4);
+});
+
 test('staff can archive paid bills and restore them from bill history', async () => {
   const paidBill = {
     id: 44,

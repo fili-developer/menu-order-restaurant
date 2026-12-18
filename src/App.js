@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import './App.css';
 import { api, formatMoney, socket } from './services/api';
+import { downloadBillsPdf } from './services/pdf';
 
 const categories = ['All', 'Starters', 'Mains', 'Desserts', 'Drinks'];
 const staffTabs = [
@@ -797,12 +798,22 @@ function BillManagementView({
   const [archivingAll, setArchivingAll] = useState(false);
   const [pendingArchiveId, setPendingArchiveId] = useState(null);
   const [selectedArchivedIds, setSelectedArchivedIds] = useState([]);
+  const [selectedPrintIds, setSelectedPrintIds] = useState([]);
   const [removal, setRemoval] = useState(null);
   const [removing, setRemoving] = useState(false);
+  const allBills = useMemo(() => {
+    const bills = new Map();
+    [...orders, ...archivedOrders].forEach((order) => bills.set(order.id, order));
+    return [...bills.values()];
+  }, [orders, archivedOrders]);
 
   useEffect(() => {
     setSelectedArchivedIds((current) => current.filter((id) => archivedOrders.some((order) => order.id === id)));
   }, [archivedOrders]);
+
+  useEffect(() => {
+    setSelectedPrintIds((current) => current.filter((id) => allBills.some((order) => order.id === id)));
+  }, [allBills]);
 
   async function archiveAllPaidOrders() {
     setArchivingAll(true);
@@ -820,6 +831,23 @@ function BillManagementView({
     setSelectedArchivedIds((current) => (
       current.includes(id) ? current.filter((selectedId) => selectedId !== id) : [...current, id]
     ));
+  }
+
+  function toggleSelectedPrint(id) {
+    setSelectedPrintIds((current) => (
+      current.includes(id) ? current.filter((selectedId) => selectedId !== id) : [...current, id]
+    ));
+  }
+
+  function printBills(selectedOnly = false) {
+    const bills = selectedOnly
+      ? allBills.filter((order) => selectedPrintIds.includes(order.id))
+      : allBills;
+    try {
+      downloadBillsPdf(bills);
+    } catch (error) {
+      onError(error.message || 'Could not create the PDF.');
+    }
   }
 
   async function confirmPermanentRemoval() {
@@ -862,6 +890,16 @@ function BillManagementView({
         >
           Archive bills <span className="tab-count">{paidClosedOrders.length + archivedOrders.length}</span>
         </button>
+        <button
+          id="bill-tab-print"
+          className={billTab === 'print' ? 'active' : ''}
+          role="tab"
+          aria-selected={billTab === 'print'}
+          aria-controls="bill-panel-print"
+          onClick={() => setBillTab('print')}
+        >
+          Print bills <span className="tab-count">{allBills.length}</span>
+        </button>
       </div>
       {billTab === 'open' ? (
         <section id="bill-panel-open" className="manage-panel bills-panel" role="tabpanel" aria-labelledby="bill-tab-open">
@@ -875,7 +913,7 @@ function BillManagementView({
           )}
           <p className="fine-print bill-disclaimer">Payments are recorded here after being taken at the table or terminal. No card is charged.</p>
         </section>
-      ) : (
+      ) : billTab === 'archive' ? (
         <div id="bill-panel-archive" role="tabpanel" aria-labelledby="bill-tab-archive">
           <section className="manage-panel bill-cleanup-panel">
             <div className="panel-heading">
@@ -947,6 +985,31 @@ function BillManagementView({
             )}
           </section>
         </div>
+      ) : (
+        <section id="bill-panel-print" className="manage-panel print-bills-panel" role="tabpanel" aria-labelledby="bill-tab-print">
+          <div className="panel-heading">
+            <div><h3>Print bills</h3><p>Download bills from any status as PDF files.</p></div>
+            <div className="print-bill-actions">
+              <button className="secondary-button" disabled={allBills.length === 0} onClick={() => printBills(false)}>Print all ({allBills.length})</button>
+              <button className="primary-button" disabled={selectedPrintIds.length === 0} onClick={() => printBills(true)}>Print selected ({selectedPrintIds.length})</button>
+            </div>
+          </div>
+          {allBills.length === 0 ? (
+            <div className="empty-panel">No bills available to print.</div>
+          ) : (
+            <div className="archived-bill-list">
+              {allBills.map((order) => (
+                <div className="archived-bill-row selectable print-bill-row" key={order.id}>
+                  <label className="archived-bill-select">
+                    <input type="checkbox" checked={selectedPrintIds.includes(order.id)} onChange={() => toggleSelectedPrint(order.id)} aria-label={`Select bill #${order.id} for printing`} />
+                  </label>
+                  <div><strong>Table {order.table_number} · Bill #{order.id}</strong><span>{statusLabels[order.status] || order.status}</span></div>
+                  <strong>{formatMoney(order.totalCents)}</strong>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       )}
       {removal && (
         <div className="removal-dialog-backdrop" role="presentation">
