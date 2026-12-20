@@ -283,6 +283,18 @@ function App() {
     }
   }
 
+  async function permanentlyRemoveMenuItem(item) {
+    try {
+      await api.permanentlyRemoveMenuItem(item.id);
+      setMenu((current) => current.filter((entry) => entry.id !== item.id));
+      setManagedMenu((current) => current.filter((entry) => entry.id !== item.id));
+      setError('');
+      setNotice(`${item.name} was permanently removed.`);
+    } catch (requestError) {
+      showError(requestError.message);
+    }
+  }
+
   async function createMenuItem(item) {
     const created = await api.createMenuItem(item);
     setMenu((current) => sortMenu([...current, created]));
@@ -429,6 +441,7 @@ function App() {
                 onMenuUpdate={updateMenuItem}
                 onMenuCreate={createMenuItem}
                 onMenuArchive={archiveMenuItem}
+                onMenuPermanentRemove={permanentlyRemoveMenuItem}
               />
             )}
 
@@ -735,7 +748,7 @@ function KitchenView({ orders, onStatusChange, onRemove }) {
   );
 }
 
-function MenuManagementView({ menu, onMenuUpdate, onMenuCreate, onMenuArchive }) {
+function MenuManagementView({ menu, onMenuUpdate, onMenuCreate, onMenuArchive, onMenuPermanentRemove }) {
   const [newItem, setNewItem] = useState({ name: '', category: 'Mains', description: '', price: '' });
   const [formError, setFormError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -780,7 +793,15 @@ function MenuManagementView({ menu, onMenuUpdate, onMenuCreate, onMenuArchive })
             </form>
           )}
           <div className="admin-menu-list">
-            {menu.map((item) => <MenuAdminRow item={item} key={item.id} onUpdate={onMenuUpdate} onArchive={onMenuArchive} />)}
+            {menu.map((item) => (
+              <MenuAdminRow
+                item={item}
+                key={item.id}
+                onUpdate={onMenuUpdate}
+                onArchive={onMenuArchive}
+                onPermanentRemove={onMenuPermanentRemove}
+              />
+            ))}
           </div>
       </section>
     </section>
@@ -1059,8 +1080,10 @@ function BillHistoryRow({ order, actionLabel, busy, onAction, selectable = false
   );
 }
 
-function MenuAdminRow({ item, onUpdate, onArchive }) {
+function MenuAdminRow({ item, onUpdate, onArchive, onPermanentRemove }) {
   const [editing, setEditing] = useState(false);
+  const [confirmPermanentRemoval, setConfirmPermanentRemoval] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [draft, setDraft] = useState({
     name: item.name,
     category: item.category,
@@ -1081,6 +1104,13 @@ function MenuAdminRow({ item, onUpdate, onArchive }) {
     setEditing(false);
   }
 
+  async function permanentlyRemove() {
+    setRemoving(true);
+    await onPermanentRemove(item);
+    setRemoving(false);
+    setConfirmPermanentRemoval(false);
+  }
+
   if (editing) {
     return (
       <form className="menu-edit-form" onSubmit={save}>
@@ -1098,15 +1128,31 @@ function MenuAdminRow({ item, onUpdate, onArchive }) {
       <div className="admin-menu-info"><strong>{item.name}</strong><span>{item.category} · {formatMoney(item.price_cents)}{item.archived ? ' · Archived' : ''}</span></div>
       <div className="admin-menu-actions">
         {item.archived ? (
-          <button className="secondary-button" onClick={() => onUpdate(item, { archived: false })}>Restore</button>
+          <>
+            <button className="secondary-button" onClick={() => onUpdate(item, { archived: false })}>Restore</button>
+            <button className="danger-button" onClick={() => setConfirmPermanentRemoval(true)}>Delete permanently</button>
+          </>
         ) : (
           <>
             <button className="text-button" onClick={() => setEditing(true)}>Edit</button>
             <button className={`availability-toggle ${item.available ? 'available' : ''}`} onClick={() => onUpdate(item, { available: !item.available })}>{item.available ? 'Available' : 'Sold out'}</button>
             <button className="archive-button" aria-label={`Remove ${item.name} from the menu`} onClick={() => onArchive(item)}>Remove</button>
+            <button className="danger-button" onClick={() => setConfirmPermanentRemoval(true)}>Delete permanently</button>
           </>
         )}
       </div>
+      {confirmPermanentRemoval && (
+        <div className="removal-dialog-backdrop" role="presentation">
+          <div className="removal-dialog" role="dialog" aria-modal="true" aria-labelledby={`permanent-dish-removal-${item.id}`}>
+            <h3 id={`permanent-dish-removal-${item.id}`}>Permanently remove {item.name}?</h3>
+            <p>This cannot be undone. The dish will be permanently deleted from the menu.</p>
+            <div className="removal-dialog-actions">
+              <button type="button" className="secondary-button" disabled={removing} onClick={() => setConfirmPermanentRemoval(false)}>Cancel</button>
+              <button type="button" className="danger-button" disabled={removing} onClick={permanentlyRemove}>{removing ? 'Removing…' : 'Delete permanently'}</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

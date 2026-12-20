@@ -27,6 +27,7 @@ export const api = {
     body: JSON.stringify(changes),
   }),
   archiveMenuItem: (id) => request(`/menu/${id}`, { method: 'DELETE' }),
+  permanentlyRemoveMenuItem: (id) => request(`/menu/${id}/permanent`, { method: 'DELETE' }),
   getOrders: () => request('/orders'),
   getArchivedOrders: () => request('/orders/archived'),
   getRoles: () => request('/roles'),

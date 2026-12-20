@@ -430,6 +430,15 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
     res.json({ ...archivedItem, available: Boolean(archivedItem.available), archived: true });
   });
 
+  app.delete('/api/menu/:id/permanent', (req, res) => {
+    const id = Number(req.params.id);
+    const item = db.prepare('SELECT * FROM menu_items WHERE id = ?').get(id);
+    if (!Number.isSafeInteger(id) || !item) return sendError(res, 404, 'Menu item not found.');
+    db.prepare('DELETE FROM menu_items WHERE id = ?').run(id);
+    io.emit('menu:updated');
+    res.json({ id });
+  });
+
   app.get('/api/orders', (_req, res) => res.json(allOrders()));
 
   app.get('/api/orders/archived', (_req, res) => res.json(allOrders(true)));

@@ -1,4 +1,4 @@
-export const DEFAULT_APP_NAME = 'Juniper Table & Kitchen';
+export const DEFAULT_APP_NAME = 'Mi México en la Panza';
 
 const configuredAppName = process.env.REACT_APP_APP_NAME?.trim();
 

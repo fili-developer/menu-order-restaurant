@@ -91,6 +91,26 @@ test('removing a dish archives it from guest ordering and preserves order histor
   assert.equal(restoredMenu.some((entry) => entry.id === item.id), true);
 });
 
+test('a dish can be permanently removed while existing order snapshots remain', async () => {
+  const { data: menu } = await request('/api/menu');
+  const item = menu[0];
+  await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '2', items: [{ menuItemId: item.id, quantity: 1 }] },
+  });
+
+  const removed = await request(`/api/menu/${item.id}/permanent`, { method: 'DELETE' });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.data.id, item.id);
+  assert.equal(application.db.prepare('SELECT COUNT(*) AS count FROM menu_items WHERE id = ?').get(item.id).count, 0);
+
+  const { data: managedMenu } = await request('/api/menu/manage');
+  assert.equal(managedMenu.some((entry) => entry.id === item.id), false);
+  const { data: orders } = await request('/api/orders');
+  assert.equal(orders[0].items[0].item_name, item.name);
+  assert.equal(orders[0].items[0].unit_price_cents, item.price_cents);
+});
+
 test('menu and order data survive a service restart', async () => {
   const { data: createdItem } = await request('/api/menu', {
     method: 'POST',
