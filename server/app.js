@@ -50,11 +50,39 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
   sqlite.run('PRAGMA foreign_keys = ON');
 
   let transactionDepth = 0;
+  function syncDirectory(directoryPath) {
+    let directoryDescriptor;
+    try {
+      directoryDescriptor = fs.openSync(directoryPath, 'r');
+      fs.fsyncSync(directoryDescriptor);
+    } catch (error) {
+      if (!['EINVAL', 'ENOTSUP', 'EPERM'].includes(error.code)) throw error;
+    } finally {
+      if (directoryDescriptor !== undefined) fs.closeSync(directoryDescriptor);
+    }
+  }
+
   function persist() {
     if (transactionDepth > 0) return;
     const temporaryPath = `${dbPath}.tmp-${process.pid}`;
-    fs.writeFileSync(temporaryPath, Buffer.from(sqlite.export()));
-    fs.renameSync(temporaryPath, dbPath);
+    let temporaryDescriptor;
+    try {
+      temporaryDescriptor = fs.openSync(temporaryPath, 'w');
+      fs.writeFileSync(temporaryDescriptor, Buffer.from(sqlite.export()));
+      fs.fsyncSync(temporaryDescriptor);
+      fs.closeSync(temporaryDescriptor);
+      temporaryDescriptor = undefined;
+      fs.renameSync(temporaryPath, dbPath);
+      syncDirectory(path.dirname(dbPath));
+    } catch (error) {
+      if (temporaryDescriptor !== undefined) fs.closeSync(temporaryDescriptor);
+      try {
+        fs.unlinkSync(temporaryPath);
+      } catch (cleanupError) {
+        if (cleanupError.code !== 'ENOENT') throw cleanupError;
+      }
+      throw error;
+    }
   }
 
   const db = {
@@ -88,6 +116,7 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
           sqlite.run(sql, parameters);
           const changes = sqlite.getRowsModified();
           const result = sqlite.exec('SELECT last_insert_rowid() AS id');
+          persist();
           return {
             changes,
             lastInsertRowid: result.length ? Number(result[0].values[0][0]) : 0,

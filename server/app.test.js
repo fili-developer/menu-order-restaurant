@@ -133,6 +133,25 @@ test('menu and order data survive a service restart', async () => {
   assert.equal(orders[0].items[0].item_name, 'Seasonal tart');
 });
 
+test('direct writes are persisted before the response completes', async () => {
+  const { data: createdItem } = await request('/api/menu', {
+    method: 'POST',
+    body: { name: 'Disk tart', category: 'Desserts', description: 'Persisted immediately', priceCents: 750 },
+  });
+
+  const SQL = await initSqlJs();
+  const diskDatabase = new SQL.Database(fs.readFileSync(dbPath));
+  try {
+    const statement = diskDatabase.prepare('SELECT name FROM menu_items WHERE id = ?');
+    statement.bind([createdItem.id]);
+    assert.equal(statement.step(), true);
+    assert.equal(statement.getAsObject().name, 'Disk tart');
+    statement.free();
+  } finally {
+    diskDatabase.close();
+  }
+});
+
 test('roles can be managed and staff accounts can sign in without exposing stored passwords', async () => {
   const firstRoleWithoutManagementAccess = await request('/api/roles', {
     method: 'POST',
