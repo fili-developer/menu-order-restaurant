@@ -580,8 +580,9 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
     if ((typeof tableNumber !== 'string' && typeof tableNumber !== 'number')
       || !String(tableNumber).trim()
       || typeof guestName !== 'string'
+      || !guestName.trim()
       || !Array.isArray(items) || items.length === 0) {
-      return sendError(res, 400, 'A table and at least one order item are required.');
+      return sendError(res, 400, 'A table, guest name, and at least one order item are required.');
     }
     if (items.some((item) => !item || typeof item !== 'object'
       || !Number.isSafeInteger(item.menuItemId)

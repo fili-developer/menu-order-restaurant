@@ -1,4 +1,4 @@
-export const DEFAULT_APP_NAME = 'Mi México en la Panza';
+export const DEFAULT_APP_NAME = 'Tacos Sahuayo';
 
 const configuredAppName = process.env.REACT_APP_APP_NAME?.trim();
 

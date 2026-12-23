@@ -70,6 +70,7 @@ h1 { margin-bottom: 8px; font-family: Georgia, serif; font-size: clamp(32px, 4vw
 .dish-body h3 { margin: 7px 0 5px; font-family: Georgia, serif; font-size: 18px; font-weight: 600; }
 .dish-body p { min-height: 32px; margin: 0 0 13px; color: var(--muted); font-size: 11px; line-height: 1.5; }
 .add-button { width: 100%; display: flex; align-items: center; justify-content: space-between; padding: 9px 11px; border: 1px solid #e3e8e2; border-radius: 5px; background: #f8faf7; color: var(--green); font-size: 11px; font-weight: 700; }
+.add-button:active { border-color: #2f7a46; background: #2f7a46; color: #fff; }
 .add-button span { font-size: 17px; line-height: 10px; }
 
 .cart-panel { position: sticky; top: 20px; padding: 21px; border: 1px solid var(--line); border-radius: 10px; background: white; box-shadow: 0 8px 26px rgba(37,53,45,.04); }

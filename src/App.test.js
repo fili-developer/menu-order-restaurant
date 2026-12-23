@@ -83,14 +83,18 @@ test('guests can add a menu item and send the order to the kitchen', async () =>
 
   fireEvent.click(await screen.findByRole('button', { name: /add roasted tomato soup to order/i }));
   expect(screen.getAllByText('Roasted tomato soup')).toHaveLength(2);
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Ada' } });
+  expect(screen.getByLabelText('Name')).toBeRequired();
   fireEvent.click(screen.getByRole('button', { name: /send order to kitchen/i }));
 
   await waitFor(() => expect(api.createOrder).toHaveBeenCalledWith({
     tableNumber: '1',
-    guestName: '',
+    guestName: 'Ada',
     items: [{ menuItemId: 1, quantity: 1 }],
   }));
   expect(await screen.findByRole('status')).toHaveTextContent('Order #17 sent to the kitchen.');
+  expect(screen.getByLabelText('Name')).toHaveValue('');
+  expect(screen.getByLabelText('Table number')).toHaveValue('1');
   expect(screen.queryByRole('heading', { name: 'Order #17: New order' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Kitchen 1' })).toBeInTheDocument();
 });
@@ -165,7 +169,7 @@ test('kitchen orders are grouped into status sub-tabs', async () => {
     id,
     status,
     table_number: id,
-    guest_name: '',
+    guest_name: 'Ada',
     created_at: '2026-12-18T12:00:00.000Z',
     items: [{ id, quantity: 1, item_name: `Item ${id}`, notes: '' }],
   });
@@ -186,6 +190,7 @@ test('kitchen orders are grouped into status sub-tabs', async () => {
   expect(screen.getByRole('tab', { name: 'Ready for pickup 1' })).toBeInTheDocument();
   expect(screen.getByRole('tab', { name: 'Served 1' })).toBeInTheDocument();
   expect(screen.getByText('Order #1')).toBeInTheDocument();
+  expect(screen.getByText('Name: Ada')).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('tab', { name: 'Served 1' }));
   expect(screen.getByText('Order #4')).toBeInTheDocument();
@@ -245,7 +250,7 @@ test('bill management has separate open and archive sub-tabs', async () => {
 
 test('staff can print all bills or selected bills at any status', async () => {
   const bills = [
-    { id: 51, table_number: '1', status: 'submitted', created_at: '2026-12-18T10:00:00.000Z', totalCents: 1000, paidCents: 0, dueCents: 1000, items: [], payments: [] },
+    { id: 51, table_number: '1', guest_name: 'Ada', status: 'submitted', created_at: '2026-12-18T10:00:00.000Z', totalCents: 1000, paidCents: 0, dueCents: 1000, items: [], payments: [] },
     { id: 52, table_number: '2', status: 'cancelled', created_at: '2026-12-18T10:00:00.000Z', totalCents: 800, paidCents: 0, dueCents: 800, items: [], payments: [] },
   ];
   api.getOrders.mockResolvedValue(bills);
@@ -261,6 +266,7 @@ test('staff can print all bills or selected bills at any status', async () => {
   fireEvent.click(screen.getByRole('tab', { name: /Print bills/ }));
 
   expect(await screen.findByText(/New order/)).toBeInTheDocument();
+  expect(screen.getByText('Name: Ada')).toBeInTheDocument();
   expect(screen.getByText(/Cancelled/)).toBeInTheDocument();
   expect(screen.getByText(/Paid & closed/)).toBeInTheDocument();
 

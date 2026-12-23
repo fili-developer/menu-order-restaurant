@@ -172,6 +172,7 @@ function App() {
   async function placeOrder(event) {
     event.preventDefault();
     setError('');
+    setGuestName('');
     setSubmitting(true);
     try {
       const order = await api.createOrder({
@@ -349,8 +350,7 @@ function App() {
       <main className="page">
         <div className="page-heading">
           <div>
-            <p className="eyebrow">A GOOD MEAL STARTS HERE</p>
-            <h1>Welcome to {appName}</h1>
+            <h1>{appName}</h1>
             <p className="muted">Fresh from our kitchen, made for your table.</p>
           </div>
           <div className="date-chip">{new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}<span> · </span>Today&apos;s menu</div>
@@ -409,8 +409,8 @@ function App() {
                     <select id="table-number" value={tableNumber} onChange={(event) => setTableNumber(event.target.value)}>
                       {Array.from({ length: 20 }, (_, index) => String(index + 1)).map((table) => <option key={table} value={table}>Table {table}</option>)}
                     </select>
-                    <label className="field-label" htmlFor="guest-name">Name <span className="optional">(optional)</span></label>
-                    <input id="guest-name" value={guestName} onChange={(event) => setGuestName(event.target.value)} placeholder="Name for your order" maxLength={60} />
+                    <label className="field-label" htmlFor="guest-name">Name</label>
+                    <input id="guest-name" value={guestName} onChange={(event) => setGuestName(event.target.value)} placeholder="Name for your order" maxLength={60} required />
                     <div className="cart-items">
                       {cart.length === 0 ? <div className="cart-empty"><span>♧</span><p>Your order is waiting for something delicious.</p></div> : cart.map((item) => (
                         <div className="cart-row" key={item.cartLineId}>
@@ -721,7 +721,7 @@ function KitchenView({ orders, onStatusChange, onRemove }) {
                 )}
                 <div className="ticket-top"><span className={`order-status ${order.status}`}>{statusLabels[order.status]}</span><span className="ticket-time">{new Date(order.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></div>
                 <div className="ticket-table">Table {order.table_number}<span>Order #{order.id}</span></div>
-                {order.guest_name && <p className="ticket-guest">For {order.guest_name}</p>}
+                {order.guest_name && <p className="ticket-guest">Name: {order.guest_name}</p>}
                 <ul className="ticket-items">{order.items.map((item) => <li key={item.id}><strong>{item.quantity}×</strong><span>{item.item_name}{item.notes && <small>{item.notes}</small>}</span></li>)}</ul>
                 {nextStatus && <button className="primary-button full-width" onClick={() => onStatusChange(order, nextStatus)}>{actionLabel} <span>→</span></button>}
                 {['submitted', 'preparing'].includes(order.status) && <button className="text-button" onClick={() => onStatusChange(order, 'cancelled')}>Cancel order</button>}
@@ -1029,7 +1029,7 @@ function BillManagementView({
                   <label className="archived-bill-select">
                     <input type="checkbox" checked={selectedPrintIds.includes(order.id)} onChange={() => toggleSelectedPrint(order.id)} aria-label={`Select bill #${order.id} for printing`} />
                   </label>
-                  <div><strong>Table {order.table_number} · Bill #{order.id}</strong><span>{statusLabels[order.status] || order.status}</span></div>
+                  <div><strong>Table {order.table_number} · Bill #{order.id}</strong>{order.guest_name && <span>Name: {order.guest_name}</span>}<span>{statusLabels[order.status] || order.status}</span></div>
                   <strong>{formatMoney(order.totalCents)}</strong>
                 </div>
               ))}
@@ -1065,6 +1065,7 @@ function BillHistoryRow({ order, actionLabel, busy, onAction, selectable = false
       )}
       <div>
         <strong>Table {order.table_number} · Bill #{order.id}</strong>
+        {order.guest_name && <span>Name: {order.guest_name}</span>}
         <span>Order from {new Date(order.created_at).toLocaleDateString()}</span>
       </div>
       <strong>{formatMoney(order.totalCents)}</strong>
@@ -1190,7 +1191,7 @@ function BillCard({ order, onPayment, onError, onClose }) {
 
   return (
     <article className="bill-card">
-      <div className="bill-heading"><div><strong>Table {order.table_number}</strong><span>Order #{order.id} · {statusLabels[order.status]}</span></div><strong>{formatMoney(order.dueCents)}<small> due</small></strong></div>
+      <div className="bill-heading"><div><strong>Table {order.table_number}</strong>{order.guest_name && <span className="bill-guest">Name: {order.guest_name}</span>}<span>Order #{order.id} · {statusLabels[order.status]}</span></div><strong>{formatMoney(order.dueCents)}<small> due</small></strong></div>
       <div className="bill-lines">
         {order.items.map((item) => (
           <label className="bill-line" key={item.id}>

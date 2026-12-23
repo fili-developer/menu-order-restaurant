@@ -38,7 +38,7 @@ test('menu updates apply to new orders while existing order prices stay unchange
   const item = menu[0];
   const { status: createdStatus, data: order } = await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '4', items: [{ menuItemId: item.id, quantity: 2 }] },
+    body: { tableNumber: '4', guestName: 'Guest', items: [{ menuItemId: item.id, quantity: 2 }] },
   });
   assert.equal(createdStatus, 201);
   assert.equal(order.totalCents, item.price_cents * 2);
@@ -59,7 +59,7 @@ test('removing a dish archives it from guest ordering and preserves order histor
   const item = menu[0];
   const { data: order } = await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '2', items: [{ menuItemId: item.id, quantity: 1 }] },
+    body: { tableNumber: '2', guestName: 'Guest', items: [{ menuItemId: item.id, quantity: 1 }] },
   });
 
   const archived = await request(`/api/menu/${item.id}`, { method: 'DELETE' });
@@ -78,7 +78,7 @@ test('removing a dish archives it from guest ordering and preserves order histor
 
   const unavailableOrder = await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '2', items: [{ menuItemId: item.id, quantity: 1 }] },
+    body: { tableNumber: '2', guestName: 'Guest', items: [{ menuItemId: item.id, quantity: 1 }] },
   });
   assert.equal(unavailableOrder.status, 409);
 
@@ -96,7 +96,7 @@ test('a dish can be permanently removed while existing order snapshots remain', 
   const item = menu[0];
   await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '2', items: [{ menuItemId: item.id, quantity: 1 }] },
+    body: { tableNumber: '2', guestName: 'Guest', items: [{ menuItemId: item.id, quantity: 1 }] },
   });
 
   const removed = await request(`/api/menu/${item.id}/permanent`, { method: 'DELETE' });
@@ -118,7 +118,7 @@ test('menu and order data survive a service restart', async () => {
   });
   await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '6', items: [{ menuItemId: createdItem.id, quantity: 1 }] },
+    body: { tableNumber: '6', guestName: 'Guest', items: [{ menuItemId: createdItem.id, quantity: 1 }] },
   });
 
   await application.close();
@@ -322,6 +322,7 @@ test('orders enforce kitchen status transitions and record split payments atomic
     method: 'POST',
     body: {
       tableNumber: '8',
+      guestName: 'Guest',
       items: [{ menuItemId: menu[0].id, quantity: 2 }],
     },
   });
@@ -374,11 +375,11 @@ test('bulk bill cleanup archives only closed paid bills and allows restoring his
   const { data: menu } = await request('/api/menu');
   const { data: paidOrder } = await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '5', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+    body: { tableNumber: '5', guestName: 'Guest', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
   });
   const { data: openOrder } = await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '6', items: [{ menuItemId: menu[1].id, quantity: 1 }] },
+    body: { tableNumber: '6', guestName: 'Guest', items: [{ menuItemId: menu[1].id, quantity: 1 }] },
   });
 
   for (const status of ['preparing', 'ready', 'served']) {
@@ -425,7 +426,7 @@ test('permanent archived bill removal deletes bill records and rejects non-archi
   const { data: menu } = await request('/api/menu');
   const { data: archivedOrder } = await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '9', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+    body: { tableNumber: '9', guestName: 'Guest', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
   });
   for (const status of ['preparing', 'ready', 'served']) {
     await request(`/api/orders/${archivedOrder.id}/status`, { method: 'PATCH', body: { status } });
@@ -466,13 +467,13 @@ test('sold-out menu items cannot be ordered and item-based payments cannot be du
   });
   const unavailableOrder = await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '3', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+    body: { tableNumber: '3', guestName: 'Guest', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
   });
   assert.equal(unavailableOrder.status, 409);
 
   const { data: order } = await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '3', items: [{ menuItemId: menu[1].id, quantity: 1 }] },
+    body: { tableNumber: '3', guestName: 'Guest', items: [{ menuItemId: menu[1].id, quantity: 1 }] },
   });
   const itemId = order.items[0].id;
   const payment = await request(`/api/orders/${order.id}/payments`, {
@@ -494,7 +495,7 @@ test('served orders can be permanently removed individually or all at once', asy
   const createOrder = async (tableNumber) => {
     const created = await request('/api/orders', {
       method: 'POST',
-      body: { tableNumber, items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+      body: { tableNumber, guestName: 'Guest', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
     });
     for (const status of ['preparing', 'ready', 'served']) {
       await request(`/api/orders/${created.data.id}/status`, {
@@ -540,7 +541,7 @@ test('removing a non-served order is rejected', async () => {
   const { data: menu } = await request('/api/menu');
   const created = await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '12', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+    body: { tableNumber: '12', guestName: 'Guest', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
   });
   const removed = await request('/api/orders/served', {
     method: 'DELETE',
