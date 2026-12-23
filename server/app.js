@@ -7,14 +7,19 @@ const initSqlJs = require('sql.js');
 const { Server } = require('socket.io');
 
 const initialMenu = [
-  ['Roasted tomato soup', 'Starters', 'Slow-roasted tomatoes, basil oil, sourdough', 850],
-  ['Crispy cauliflower', 'Starters', 'Smoked paprika, lemon tahini', 1100],
-  ['Wild mushroom risotto', 'Mains', 'Arborio rice, parmesan, herbs', 1950],
-  ['Herb-roasted chicken', 'Mains', 'Seasonal vegetables, pan jus', 2450],
-  ['House garden salad', 'Mains', 'Greens, cucumber, radish, house vinaigrette', 1450],
-  ['Chocolate budino', 'Desserts', 'Dark chocolate, sea salt, whipped cream', 950],
-  ['Sparkling lemonade', 'Drinks', 'Fresh lemon, sparkling water', 550],
-  ['Still water', 'Drinks', 'Filtered still water', 350],
+  //['', 'Starters', '', 0],
+  ['Tacos Pastor', 'Mains', 'Pastor', 2000],
+  ['Tacos Asada, Chorizo, Combinado', 'Mains', 'Asada, Chorizo, Combinado', 2300],
+  ['Lonches Pastor', 'Mains', 'Pastor', 8000],
+  ['Lonches Asada', 'Mains', 'Asada', 8000],
+  ['Lonches Chorizo', 'Mains', 'Chorizo', 8000],
+  ['Lonches Combinado', 'Mains', 'Combinado', 8000],
+  ['Lonches Agregar queso', 'Mains', 'Queso', 8000],
+  ['Jericalla, Flan, Gelatina o arroz con leche', 'Desserts', '', 4500],
+  ['Agua o tepache chico', 'Drinks', '', 3300],
+  ['Agua o tepache grande', 'Drinks', '', 6000],
+  ['Refresco', 'Drinks', '', 3300],
+  ['Cerveza', 'Drinks', '', 5000]
 ];
 
 const transitions = {
