@@ -89,7 +89,7 @@ test('guests can add a menu item and send the order to the kitchen', async () =>
 
   await waitFor(() => expect(api.createOrder).toHaveBeenCalledWith({
     tableNumber: '1',
-    guestName: 'Ada',
+    guestName: 'ada',
     items: [{ menuItemId: 1, quantity: 1 }],
   }));
   expect(await screen.findByRole('status')).toHaveTextContent('Order #17 sent to the kitchen.');

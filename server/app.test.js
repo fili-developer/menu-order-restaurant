@@ -33,6 +33,53 @@ async function request(pathname, { method = 'GET', body } = {}) {
   return { status: response.status, data: await response.json() };
 }
 
+test('orders with normalized matching names are merged into one bill record', async () => {
+  const { data: menu } = await request('/api/menu');
+  const first = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '1', guestName: '  Ada  ', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+  });
+  const second = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '1', guestName: 'ADA', items: [{ menuItemId: menu[1].id, quantity: 2 }] },
+  });
+
+  assert.equal(first.status, 201);
+  assert.equal(second.status, 201);
+  assert.equal(second.data.id, first.data.id);
+  assert.equal(second.data.guest_name, 'ada');
+  assert.equal(second.data.items.length, 2);
+  assert.equal(application.db.prepare('SELECT COUNT(*) AS count FROM orders').get().count, 1);
+
+  const otherTable = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '2', guestName: ' Ada ', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+  });
+  assert.equal(otherTable.status, 201);
+  assert.notEqual(otherTable.data.id, first.data.id);
+  assert.equal(application.db.prepare('SELECT COUNT(*) AS count FROM orders').get().count, 2);
+
+  await request(`/api/orders/${first.data.id}/status`, { method: 'PATCH', body: { status: 'preparing' } });
+  await request(`/api/orders/${first.data.id}/status`, { method: 'PATCH', body: { status: 'ready' } });
+  const afterReady = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '1', guestName: 'ADA', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+  });
+  assert.equal(afterReady.status, 201);
+  assert.notEqual(afterReady.data.id, first.data.id);
+
+  const preparingOrder = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '3', guestName: 'Preparing guest', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+  });
+  await request(`/api/orders/${preparingOrder.data.id}/status`, { method: 'PATCH', body: { status: 'preparing' } });
+  const afterPreparing = await request('/api/orders', {
+    method: 'POST',
+    body: { tableNumber: '3', guestName: 'Preparing guest', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+  });
+  assert.notEqual(afterPreparing.data.id, preparingOrder.data.id);
+});
+
 test('menu updates apply to new orders while existing order prices stay unchanged', async () => {
   const { data: menu } = await request('/api/menu');
   const item = menu[0];
@@ -379,7 +426,7 @@ test('bulk bill cleanup archives only closed paid bills and allows restoring his
   });
   const { data: openOrder } = await request('/api/orders', {
     method: 'POST',
-    body: { tableNumber: '6', guestName: 'Guest', items: [{ menuItemId: menu[1].id, quantity: 1 }] },
+    body: { tableNumber: '6', guestName: 'Other Guest', items: [{ menuItemId: menu[1].id, quantity: 1 }] },
   });
 
   for (const status of ['preparing', 'ready', 'served']) {
@@ -495,7 +542,7 @@ test('served orders can be permanently removed individually or all at once', asy
   const createOrder = async (tableNumber) => {
     const created = await request('/api/orders', {
       method: 'POST',
-      body: { tableNumber, guestName: 'Guest', items: [{ menuItemId: menu[0].id, quantity: 1 }] },
+      body: { tableNumber, guestName: `Guest ${tableNumber}`, items: [{ menuItemId: menu[0].id, quantity: 1 }] },
     });
     for (const status of ['preparing', 'ready', 'served']) {
       await request(`/api/orders/${created.data.id}/status`, {

@@ -271,6 +271,42 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
       .map(({ id }) => getOrder(id));
   }
 
+  function normalizeGuestName(name) {
+    return typeof name === 'string' ? name.trim().toLowerCase() : '';
+  }
+
+  function mergeOrdersByTableAndGuestName() {
+    const groups = new Map();
+    for (const order of db.prepare('SELECT * FROM orders ORDER BY id').all()) {
+      const guestName = normalizeGuestName(order.guest_name);
+      const tableNumber = String(order.table_number).trim();
+      const key = `${tableNumber}\0${guestName}`;
+      db.prepare('UPDATE orders SET guest_name = ?, updated_at = ? WHERE id = ?')
+        .run(guestName, order.updated_at, order.id);
+      if (guestName && order.status === 'submitted') {
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(order);
+      }
+    }
+
+    for (const matchingOrders of groups.values()) {
+      if (matchingOrders.length < 2) continue;
+      const keeper = matchingOrders[0];
+      for (const duplicate of matchingOrders.slice(1)) {
+        db.prepare('UPDATE order_items SET order_id = ? WHERE order_id = ?').run(keeper.id, duplicate.id);
+        db.prepare('UPDATE payments SET order_id = ? WHERE order_id = ?').run(keeper.id, duplicate.id);
+        db.prepare('DELETE FROM orders WHERE id = ?').run(duplicate.id);
+      }
+
+      const statuses = matchingOrders.map((order) => order.status);
+      const status = 'submitted';
+      db.prepare('UPDATE orders SET status = ?, updated_at = ? WHERE id = ?')
+        .run(status, new Date().toISOString(), keeper.id);
+    }
+  }
+
+  mergeOrdersByTableAndGuestName();
+
   function sendError(res, status, message) {
     return res.status(status).json({ error: message });
   }
@@ -577,10 +613,11 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
 
   app.post('/api/orders', (req, res) => {
     const { tableNumber, guestName = '', items } = req.body || {};
+    const normalizedGuestName = normalizeGuestName(guestName);
     if ((typeof tableNumber !== 'string' && typeof tableNumber !== 'number')
       || !String(tableNumber).trim()
       || typeof guestName !== 'string'
-      || !guestName.trim()
+      || !normalizedGuestName
       || !Array.isArray(items) || items.length === 0) {
       return sendError(res, 400, 'A table, guest name, and at least one order item are required.');
     }
@@ -594,10 +631,24 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
     const now = new Date().toISOString();
     try {
       const createOrder = db.transaction(() => {
-        const orderResult = db.prepare(`
-          INSERT INTO orders (table_number, guest_name, status, created_at, updated_at)
-          VALUES (?, ?, 'submitted', ?, ?)
-        `).run(String(tableNumber).trim(), guestName.trim(), now, now);
+        mergeOrdersByTableAndGuestName();
+        const normalizedTableNumber = String(tableNumber).trim();
+        let orderId = db.prepare(`
+          SELECT id FROM orders
+          WHERE trim(table_number) = ? AND lower(trim(guest_name)) = ?
+            AND status = 'submitted'
+          ORDER BY id LIMIT 1
+        `).get(normalizedTableNumber, normalizedGuestName)?.id;
+        if (!orderId) {
+          const orderResult = db.prepare(`
+            INSERT INTO orders (table_number, guest_name, status, created_at, updated_at)
+            VALUES (?, ?, 'submitted', ?, ?)
+          `).run(normalizedTableNumber, normalizedGuestName, now, now);
+          orderId = Number(orderResult.lastInsertRowid);
+        } else {
+          db.prepare('UPDATE orders SET guest_name = ?, updated_at = ? WHERE id = ?')
+            .run(normalizedGuestName, now, orderId);
+        }
         const insertOrderItem = db.prepare(`
           INSERT INTO order_items (order_id, menu_item_id, item_name, unit_price_cents, quantity, notes)
           VALUES (?, ?, ?, ?, ?, ?)
@@ -607,10 +658,10 @@ async function createApplication({ dbPath = process.env.DB_PATH || path.join(__d
           if (!menuItem || !menuItem.available || menuItem.archived) {
             throw Object.assign(new Error('One or more selected dishes are no longer available.'), { status: 409 });
           }
-          insertOrderItem.run(orderResult.lastInsertRowid, menuItem.id, menuItem.name,
+          insertOrderItem.run(orderId, menuItem.id, menuItem.name,
             menuItem.price_cents, requestedItem.quantity, (requestedItem.notes || '').trim());
         }
-        return Number(orderResult.lastInsertRowid);
+        return Number(orderId);
       });
       const id = createOrder();
       const order = getOrder(id);

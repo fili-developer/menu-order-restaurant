@@ -25,6 +25,40 @@ function upsertOrder(orders, updatedOrder) {
   return [updatedOrder, ...orders.filter((order) => order.id !== updatedOrder.id)];
 }
 
+function normalizeBillName(name) {
+  return typeof name === 'string' ? name.trim().toLowerCase() : '';
+}
+
+function mergeBillsByTableAndName(bills) {
+  const groups = new Map();
+  bills.forEach((bill) => {
+    const name = normalizeBillName(bill.guest_name);
+    const tableNumber = String(bill.table_number).trim();
+    const eligible = bill.status === 'submitted';
+    const key = name && eligible ? `table:${tableNumber}\0name:${name}` : `bill:${bill.id}`;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(bill);
+  });
+
+  return [...groups.values()].map((matchingBills) => {
+    if (matchingBills.length === 1) return matchingBills[0];
+    const keeper = matchingBills[0];
+    const items = matchingBills.flatMap((bill) => bill.items || []);
+    const payments = matchingBills.flatMap((bill) => bill.payments || []);
+    const totalCents = items.reduce((sum, item) => sum + (item.total_cents || 0), 0);
+    const paidCents = payments.reduce((sum, payment) => sum + (payment.amount_cents || 0), 0);
+    return {
+      ...keeper,
+      guest_name: normalizeBillName(keeper.guest_name),
+      items,
+      payments,
+      totalCents,
+      paidCents,
+      dueCents: totalCents - paidCents,
+    };
+  });
+}
+
 function sortMenu(items) {
   return [...items].sort((a, b) => (
     Number(Boolean(a.archived)) - Number(Boolean(b.archived))
@@ -172,12 +206,13 @@ function App() {
   async function placeOrder(event) {
     event.preventDefault();
     setError('');
+    const normalizedGuestName = normalizeBillName(guestName);
     setGuestName('');
     setSubmitting(true);
     try {
       const order = await api.createOrder({
         tableNumber,
-        guestName,
+        guestName: normalizedGuestName,
         items: cart.map((item) => ({ menuItemId: item.menuItemId, quantity: item.quantity })),
       });
       setOrders((current) => upsertOrder(current, order));
@@ -818,8 +853,12 @@ function BillManagementView({
   onPayment,
   onError,
 }) {
-  const activeOrders = orders.filter((order) => !['closed', 'cancelled'].includes(order.status));
-  const paidClosedOrders = orders.filter((order) => order.status === 'closed' && order.dueCents === 0);
+  const activeOrders = mergeBillsByTableAndName(
+    orders.filter((order) => !['closed', 'cancelled'].includes(order.status)),
+  );
+  const paidClosedOrders = mergeBillsByTableAndName(
+    orders.filter((order) => order.status === 'closed' && order.dueCents === 0),
+  );
   const [billTab, setBillTab] = useState('open');
   const [archivingAll, setArchivingAll] = useState(false);
   const [pendingArchiveId, setPendingArchiveId] = useState(null);
@@ -830,7 +869,7 @@ function BillManagementView({
   const allBills = useMemo(() => {
     const bills = new Map();
     [...orders, ...archivedOrders].forEach((order) => bills.set(order.id, order));
-    return [...bills.values()];
+    return mergeBillsByTableAndName([...bills.values()]);
   }, [orders, archivedOrders]);
 
   useEffect(() => {
