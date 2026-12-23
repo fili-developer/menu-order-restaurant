@@ -1,5 +1,14 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
+import { I18nProvider } from './locales';
+
+function renderEnglishApp() {
+  return render(
+    <I18nProvider initialLanguage="en">
+      <App />
+    </I18nProvider>,
+  );
+}
 
 jest.mock('./services/api', () => ({
   api: {
@@ -79,7 +88,7 @@ beforeEach(() => {
 });
 
 test('guests can add a menu item and send the order to the kitchen', async () => {
-  render(<App />);
+  renderEnglishApp();
 
   fireEvent.click(await screen.findByRole('button', { name: /add roasted tomato soup to order/i }));
   expect(screen.getAllByText('Roasted tomato soup')).toHaveLength(2);
@@ -100,7 +109,7 @@ test('guests can add a menu item and send the order to the kitchen', async () =>
 });
 
 test('repeated menu selections create separate cart entries', async () => {
-  render(<App />);
+  renderEnglishApp();
 
   const addButton = await screen.findByRole('button', { name: /add roasted tomato soup to order/i });
   fireEvent.click(addButton);
@@ -117,7 +126,7 @@ test('repeated menu selections create separate cart entries', async () => {
 });
 
 test('staff can remove a dish from the guest menu and restore it from the archive', async () => {
-  render(<App />);
+  renderEnglishApp();
   fireEvent.click(await screen.findByRole('button', { name: 'Menu management' }));
 
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Roasted tomato soup from the menu' }));
@@ -131,7 +140,7 @@ test('staff can remove a dish from the guest menu and restore it from the archiv
 });
 
 test('menu and bill management are separate views', async () => {
-  render(<App />);
+  renderEnglishApp();
   fireEvent.click(await screen.findByRole('button', { name: /Bill management/ }));
   expect(await screen.findByRole('heading', { name: 'Bill management' })).toBeInTheDocument();
   expect(screen.getByText('No open bills right now.')).toBeInTheDocument();
@@ -146,7 +155,7 @@ test('staff tabs are hidden until sign-in and limited to the assigned role tabs'
   api.getRoles.mockResolvedValue([kitchenRole]);
   api.login.mockResolvedValue(kitchenRole);
 
-  render(<App />);
+  renderEnglishApp();
   expect(await screen.findByRole('heading', { name: 'Sign in to your workspace' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Kitchen 0' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Order menu' })).toBeInTheDocument();
@@ -181,7 +190,7 @@ test('kitchen orders are grouped into status sub-tabs', async () => {
   ]);
   api.removeServedOrders.mockResolvedValue({ count: 1, ids: [4] });
 
-  render(<App />);
+  renderEnglishApp();
   fireEvent.click(await screen.findByRole('button', { name: 'Kitchen 2' }));
 
   expect(await screen.findByRole('heading', { name: 'Kitchen display' })).toBeInTheDocument();
@@ -212,7 +221,7 @@ test('staff can create roles and select which tabs the new role can access', asy
   };
   api.createRole.mockResolvedValue(newRole);
 
-  render(<App />);
+  renderEnglishApp();
   fireEvent.click(await screen.findByRole('button', { name: 'Manage roles' }));
   fireEvent.click(screen.getByRole('button', { name: '＋ Add role' }));
   fireEvent.change(screen.getByLabelText('User'), { target: { value: 'manager' } });
@@ -232,7 +241,7 @@ test('staff can create roles and select which tabs the new role can access', asy
 });
 
 test('bill management has separate open and archive sub-tabs', async () => {
-  render(<App />);
+  renderEnglishApp();
   fireEvent.click(await screen.findByRole('button', { name: /Bill management/ }));
 
   expect(screen.getByRole('tab', { name: /Open Bills/ })).toHaveAttribute('aria-selected', 'true');
@@ -261,7 +270,7 @@ test('staff can print all bills or selected bills at any status', async () => {
   URL.revokeObjectURL = jest.fn();
   jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
 
-  render(<App />);
+  renderEnglishApp();
   fireEvent.click(await screen.findByRole('button', { name: /Bill management/ }));
   fireEvent.click(screen.getByRole('tab', { name: /Print bills/ }));
 
@@ -296,7 +305,7 @@ test('staff can archive paid bills and restore them from bill history', async ()
   api.archivePaidOrders.mockResolvedValue({ count: 1, orders: [archivedBill] });
   api.updateOrderArchive.mockResolvedValue(paidBill);
 
-  render(<App />);
+  renderEnglishApp();
   fireEvent.click(await screen.findByRole('button', { name: /Bill management/ }));
   fireEvent.click(screen.getByRole('tab', { name: /Archive bills/ }));
   fireEvent.click(await screen.findByRole('button', { name: 'Archive all (1)' }));
@@ -328,7 +337,7 @@ test('staff can permanently remove archived bills only after confirmation', asyn
   api.getArchivedOrders.mockResolvedValue([archivedBill]);
   api.removeArchivedOrders.mockResolvedValue({ count: 1, ids: [45] });
 
-  render(<App />);
+  renderEnglishApp();
   fireEvent.click(await screen.findByRole('button', { name: /Bill management/ }));
   fireEvent.click(screen.getByRole('tab', { name: /Archive bills/ }));
   fireEvent.click(await screen.findByRole('button', { name: 'Remove all permanently' }));

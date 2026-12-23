@@ -3,22 +3,23 @@ import './App.css';
 import { api, formatMoney, socket } from './services/api';
 import { downloadBillsPdf } from './services/pdf';
 import { appName } from './config/appName';
+import { useI18n } from './locales';
 
-const categories = ['All', 'Starters', 'Mains', 'Desserts', 'Drinks'];
+const categories = ['Starters', 'Mains', 'Desserts', 'Drinks'];
 const staffTabs = [
-  { view: 'kitchen', label: 'Kitchen' },
-  { view: 'menu', label: 'Menu management' },
-  { view: 'bills', label: 'Bill management' },
-  { view: 'roles', label: 'Manage roles' },
+  { view: 'kitchen', permission: 'Kitchen', labelKey: 'kitchen' },
+  { view: 'menu', permission: 'Menu management', labelKey: 'menuManagement' },
+  { view: 'bills', permission: 'Bill management', labelKey: 'billManagement' },
+  { view: 'roles', permission: 'Manage roles', labelKey: 'manageRoles' },
 ];
 const categoryOrder = { Starters: 0, Mains: 1, Desserts: 2, Drinks: 3 };
-const statusLabels = {
-  submitted: 'New order',
-  preparing: 'Preparing',
-  ready: 'Ready for pickup',
-  served: 'Served',
-  closed: 'Paid & closed',
-  cancelled: 'Cancelled',
+const statusLabelKeys = {
+  submitted: 'newOrder',
+  preparing: 'preparing',
+  ready: 'readyForPickup',
+  served: 'served',
+  closed: 'paidAndClosed',
+  cancelled: 'cancelled',
 };
 
 function upsertOrder(orders, updatedOrder) {
@@ -68,6 +69,7 @@ function sortMenu(items) {
 }
 
 function App() {
+  const { t, language, setLanguage } = useI18n();
   useEffect(() => {
     document.title = appName;
   }, []);
@@ -83,7 +85,7 @@ function App() {
   const nextCartLineId = useRef(0);
   const [tableNumber, setTableNumber] = useState('1');
   const [guestName, setGuestName] = useState('');
-  const [category, setCategory] = useState('All');
+  const [category, setCategory] = useState('Starters');
   const [activeOrderId, setActiveOrderId] = useState(
     () => Number(window.localStorage.getItem('restaurant-active-order')) || null,
   );
@@ -99,14 +101,14 @@ function App() {
     roles.length === 0
       ? staffTabs
       : activeRole
-        ? staffTabs.filter((tab) => activeRole.tabs.includes(tab.label))
+        ? staffTabs.filter((tab) => activeRole.tabs.includes(tab.permission))
         : []
   ), [activeRole, roles]);
   const canManageRoles = roles.length === 0
     || !roleManagersExist
     || Boolean(activeRole?.tabs.includes('Manage roles'));
   const visibleMenu = useMemo(
-    () => menu.filter((item) => item.available && (category === 'All' || item.category === category)),
+    () => menu.filter((item) => item.available && item.category === category),
     [menu, category],
   );
   const cartTotal = cart.reduce((total, item) => total + item.priceCents * item.quantity, 0);
@@ -377,8 +379,15 @@ function App() {
         </a>
         <div className="topbar-actions">
           {activeRole && <span className="signed-in-user">{activeRole.user} · {activeRole.role}</span>}
-          {activeRole && <button className="text-button" onClick={signOut}>Sign out</button>}
-          <div className="service-status"><span className={`status-dot ${realtimeConnected ? 'online' : ''}`} />{realtimeConnected ? 'Live service' : 'Reconnecting'}</div>
+          {activeRole && <button className="text-button" onClick={signOut}>{t('signOut')}</button>}
+          <label className="language-select">
+            {t('language')}
+            <select value={language} onChange={(event) => setLanguage(event.target.value)} aria-label={t('language')}>
+              <option value="en">{t('english')}</option>
+              <option value="es">{t('spanish')}</option>
+            </select>
+          </label>
+          <div className="service-status"><span className={`status-dot ${realtimeConnected ? 'online' : ''}`} />{realtimeConnected ? t('liveService') : t('reconnecting')}</div>
         </div>
       </header>
 
@@ -386,16 +395,16 @@ function App() {
         <div className="page-heading">
           <div>
             <h1>{appName}</h1>
-            <p className="muted">Fresh from our kitchen, made for your table.</p>
+            <p className="muted">{t('pageSubtitle')}</p>
           </div>
-          <div className="date-chip">{new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}<span> · </span>Today&apos;s menu</div>
+          <div className="date-chip">{new Intl.DateTimeFormat(language === 'es' ? 'es' : 'en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(new Date())}<span> · </span>{t('todaysMenu')}</div>
         </div>
 
-        <nav className="view-tabs" aria-label="Restaurant views">
-          <button className={view === 'order' ? 'active' : ''} onClick={() => setView('order')}>Order menu</button>
-          {availableStaffTabs.map(({ view: tabView, label }) => (
+        <nav className="view-tabs" aria-label={t('restaurantViews')}>
+          <button className={view === 'order' ? 'active' : ''} onClick={() => setView('order')}>{t('orderMenu')}</button>
+          {availableStaffTabs.map(({ view: tabView, labelKey }) => (
             <button key={tabView} className={view === tabView ? 'active' : ''} onClick={() => setView(tabView)}>
-              {label}
+              {t(labelKey)}
               {tabView === 'kitchen' && <span className="tab-count">{orders.filter((order) => ['submitted', 'preparing'].includes(order.status)).length}</span>}
               {tabView === 'bills' && <span className="tab-count">{orders.filter((order) => !['closed', 'cancelled'].includes(order.status)).length}</span>}
             </button>
@@ -405,20 +414,20 @@ function App() {
         {roles.length > 0 && !activeRole && (
           <LoginForm onLogin={signIn} />
         )}
-        {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')} aria-label="Dismiss error">×</button></div>}
-        {notice && <div className="alert success" role="status">{notice}<button onClick={() => setNotice('')} aria-label="Dismiss notification">×</button></div>}
-        {loading ? <div className="loading-panel">Connecting to the restaurant service…</div> : (
+        {error && <div className="alert error" role="alert">{error}<button onClick={() => setError('')} aria-label={t('dismissError')}>×</button></div>}
+        {notice && <div className="alert success" role="status">{notice}<button onClick={() => setNotice('')} aria-label={t('dismissNotification')}>×</button></div>}
+        {loading ? <div className="loading-panel">{t('connecting')}</div> : (
           <>
             {view === 'order' && (
               <section className="order-layout">
                 <div className="menu-column">
                   <div className="section-title">
-                    <div><p className="eyebrow">MADE FRESH DAILY</p><h2>Today&apos;s menu</h2></div>
-                    <span className="item-count">{visibleMenu.length} dishes</span>
+                    <div><p className="eyebrow">{t('madeFreshDaily')}</p><h2>{t('todaysMenu')}</h2></div>
+                    <span className="item-count">{visibleMenu.length} {t('dishes')}</span>
                   </div>
-                  <div className="category-list" role="tablist" aria-label="Menu categories">
+                  <div className="category-list" role="tablist" aria-label={t('menuCategories')}>
                     {categories.map((name) => (
-                      <button key={name} className={category === name ? 'selected' : ''} onClick={() => setCategory(name)}>{name}</button>
+                      <button key={name} className={category === name ? 'selected' : ''} onClick={() => setCategory(name)}>{t(name.toLowerCase())}</button>
                     ))}
                   </div>
                   <div className="menu-grid">
@@ -426,41 +435,41 @@ function App() {
                       <article className="menu-card" key={item.id}>
                         <div className={`dish-art art-${index % 4}`} aria-hidden="true"><span>{['✳', '◒', '❋', '✿'][index % 4]}</span></div>
                         <div className="dish-body">
-                          <div className="dish-meta"><span>{item.category}</span><strong>{formatMoney(item.price_cents)}</strong></div>
+                          <div className="dish-meta"><span>{['Starters','Mains','Desserts','Drinks'].includes(item.category) ? t(item.category.toLowerCase()) : item.category}</span><strong>{formatMoney(item.price_cents)}</strong></div>
                           <h3>{item.name}</h3>
                           <p>{item.description}</p>
-                          <button className="add-button" onClick={() => addToCart(item)} aria-label={`Add ${item.name} to order`}>Add to order <span>＋</span></button>
+                          <button className="add-button" onClick={() => addToCart(item)} aria-label={t('addItemToOrder', { item: item.name })}>{t('addToOrder')} <span>＋</span></button>
                         </div>
                       </article>
                     ))}
-                    {visibleMenu.length === 0 && <div className="empty-panel">No dishes in this category are available right now.</div>}
+                    {visibleMenu.length === 0 && <div className="empty-panel">{t('noDishes')}</div>}
                   </div>
                 </div>
 
                 <aside className="cart-panel">
-                  <div className="cart-heading"><div><p className="eyebrow">YOUR TABLE</p><h2>Your order</h2></div><span className="cart-icon">♧</span></div>
+                  <div className="cart-heading"><div><p className="eyebrow">{t('yourTable')}</p><h2>{t('yourOrder')}</h2></div><span className="cart-icon">♧</span></div>
                   <form onSubmit={placeOrder}>
-                    <label className="field-label" htmlFor="table-number">Table number</label>
+                    <label className="field-label" htmlFor="table-number">{t('tableNumber')}</label>
                     <select id="table-number" value={tableNumber} onChange={(event) => setTableNumber(event.target.value)}>
-                      {Array.from({ length: 20 }, (_, index) => String(index + 1)).map((table) => <option key={table} value={table}>Table {table}</option>)}
+                      {Array.from({ length: 20 }, (_, index) => String(index + 1)).map((table) => <option key={table} value={table}>{t('table')} {table}</option>)}
                     </select>
-                    <label className="field-label" htmlFor="guest-name">Name</label>
-                    <input id="guest-name" value={guestName} onChange={(event) => setGuestName(event.target.value)} placeholder="Name for your order" maxLength={60} required />
+                    <label className="field-label" htmlFor="guest-name">{t('name')}</label>
+                    <input id="guest-name" value={guestName} onChange={(event) => setGuestName(event.target.value)} placeholder={t('namePlaceholder')} maxLength={60} required />
                     <div className="cart-items">
-                      {cart.length === 0 ? <div className="cart-empty"><span>♧</span><p>Your order is waiting for something delicious.</p></div> : cart.map((item) => (
+                      {cart.length === 0 ? <div className="cart-empty"><span>♧</span><p>{t('cartEmpty')}</p></div> : cart.map((item) => (
                         <div className="cart-row" key={item.cartLineId}>
-                          <div><strong>{item.name}</strong><small>{formatMoney(item.priceCents)} each</small></div>
+                          <div><strong>{item.name}</strong><small>{formatMoney(item.priceCents)} {t('each')}</small></div>
                           <div className="quantity-control">
-                            <button type="button" onClick={() => changeQuantity(item.cartLineId, -1)} aria-label={`Remove one ${item.name}`}>−</button>
+                            <button type="button" onClick={() => changeQuantity(item.cartLineId, -1)} aria-label={`${t('removeOne')} ${item.name}`}>−</button>
                             <span>{item.quantity}</span>
-                            <button type="button" onClick={() => changeQuantity(item.cartLineId, 1)} aria-label={`Add one ${item.name}`}>+</button>
+                            <button type="button" onClick={() => changeQuantity(item.cartLineId, 1)} aria-label={`${t('addOne')} ${item.name}`}>+</button>
                           </div>
                         </div>
                       ))}
                     </div>
-                    <div className="cart-total"><span>Subtotal</span><strong>{formatMoney(cartTotal)}</strong></div>
-                    <p className="fine-print">Taxes, if applicable, are not included in this demo subtotal.</p>
-                    <button className="primary-button full-width" type="submit" disabled={!cart.length || submitting}>{submitting ? 'Sending order…' : 'Send order to kitchen'} <span>→</span></button>
+                    <div className="cart-total"><span>{t('subtotal')}</span><strong>{formatMoney(cartTotal)}</strong></div>
+                    <p className="fine-print">{t('taxFinePrint')}</p>
+                    <button className="primary-button full-width" type="submit" disabled={!cart.length || submitting}>{submitting ? t('sendingOrder') : t('sendOrder')} <span>→</span></button>
                   </form>
                 </aside>
               </section>
@@ -507,12 +516,13 @@ function App() {
           </>
         )}
       </main>
-      <footer className="footer"><span>{appName.toUpperCase()}</span><span>Good food, shared well.</span></footer>
+      <footer className="footer"><span>{appName.toUpperCase()}</span><span>{t('footerTagline')}</span></footer>
     </div>
   );
 }
 
 function LoginForm({ onLogin }) {
+  const { t } = useI18n();
   const [user, setUser] = useState('');
   const [password, setPassword] = useState('');
   const [formError, setFormError] = useState('');
@@ -535,18 +545,19 @@ function LoginForm({ onLogin }) {
   return (
     <form className="staff-login-form" onSubmit={submit}>
       <div>
-        <p className="eyebrow">STAFF ACCESS</p>
-        <h2>Sign in to your workspace</h2>
+        <p className="eyebrow">{t('staffAccess')}</p>
+        <h2>{t('signInWorkspace')}</h2>
       </div>
-      <label>User name<input value={user} onChange={(event) => setUser(event.target.value)} autoComplete="username" required /></label>
-      <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required /></label>
-      <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
+      <label>{t('username')}<input value={user} onChange={(event) => setUser(event.target.value)} autoComplete="username" required /></label>
+      <label>{t('password')}<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required /></label>
+      <button className="primary-button" type="submit" disabled={busy}>{busy ? t('signingIn') : t('signIn')}</button>
       {formError && <p className="form-error" role="alert">{formError}</p>}
     </form>
   );
 }
 
 function RoleManagementView({ roles, onCreate, onUpdate, onDelete }) {
+  const { t } = useI18n();
   const [adding, setAdding] = useState(false);
   const [editingRole, setEditingRole] = useState(null);
   const [formError, setFormError] = useState('');
@@ -579,13 +590,13 @@ function RoleManagementView({ roles, onCreate, onUpdate, onDelete }) {
   return (
     <section className="workspace manage-workspace">
       <div className="section-title">
-        <div><p className="eyebrow">STAFF WORKSPACE</p><h2>Manage roles</h2></div>
-        <span className="item-count">{roles.length} roles</span>
+        <div><p className="eyebrow">{t('staffWorkspace')}</p><h2>{t('manageRoles')}</h2></div>
+        <span className="item-count">{roles.length} {t('rolesCount')}</span>
       </div>
       <section className="manage-panel roles-management-panel">
         <div className="panel-heading">
-          <div><h3>Staff accounts</h3><p>Choose which staff tabs each account can access. Order menu is always available.</p></div>
-          {!adding && !editingRole && <button className="secondary-button" onClick={() => { setFormError(''); setAdding(true); }}>＋ Add role</button>}
+          <div><h3>{t('staffAccounts')}</h3><p>{t('roleDescription')}</p></div>
+          {!adding && !editingRole && <button className="secondary-button" onClick={() => { setFormError(''); setAdding(true); }}>{t('addRole')}</button>}
         </div>
         {formError && <p className="form-error" role="alert">{formError}</p>}
         {(adding || editingRole) && (
@@ -597,19 +608,19 @@ function RoleManagementView({ roles, onCreate, onUpdate, onDelete }) {
           />
         )}
         {roles.length === 0 ? (
-          <div className="empty-panel">No roles yet. Add the first staff account to begin.</div>
+          <div className="empty-panel">{t('noRoles')}</div>
         ) : (
           <div className="role-list">
             {roles.map((role) => (
               <article className="role-row" key={role.id}>
                 <div className="role-info">
                   <strong>{role.user} <span>· {role.role}</span></strong>
-                  <span>{role.tabs.length ? role.tabs.join(', ') : 'No staff tabs assigned'}</span>
+                  <span>{role.tabs.length ? role.tabs.join(', ') : t('noTabsAssigned')}</span>
                 </div>
                 <div className="admin-menu-actions">
-                  <button className="text-button" onClick={() => { setFormError(''); setAdding(false); setEditingRole(role); }}>Edit</button>
+                  <button className="text-button" onClick={() => { setFormError(''); setAdding(false); setEditingRole(role); }}>{t('edit')}</button>
                   <button className="archive-button" disabled={busyRoleId === role.id} onClick={() => removeRole(role.id)}>
-                    {busyRoleId === role.id ? 'Deleting…' : 'Delete'}
+                    {busyRoleId === role.id ? t('deleting') : t('delete')}
                   </button>
                 </div>
               </article>
@@ -622,10 +633,11 @@ function RoleManagementView({ roles, onCreate, onUpdate, onDelete }) {
 }
 
 function RoleForm({ role, onSave, onCancel }) {
+  const { t } = useI18n();
   const [user, setUser] = useState(role?.user || '');
   const [password, setPassword] = useState('');
   const [roleName, setRoleName] = useState(role?.role || '');
-  const [tabs, setTabs] = useState(role?.tabs || staffTabs.map((tab) => tab.label));
+  const [tabs, setTabs] = useState(role?.tabs || staffTabs.map((tab) => tab.permission));
 
   function submit(event) {
     event.preventDefault();
@@ -642,8 +654,8 @@ function RoleForm({ role, onSave, onCancel }) {
 
   return (
     <form className="role-edit-form" onSubmit={submit}>
-      <label>User<input value={user} onChange={(event) => setUser(event.target.value)} maxLength={80} required /></label>
-      <label>{role ? 'New password (optional)' : 'Password'}
+      <label>{t('user')}<input value={user} onChange={(event) => setUser(event.target.value)} maxLength={80} required /></label>
+      <label>{role ? t('newPasswordOptional') : t('password')}
         <input
           type="password"
           value={password}
@@ -652,34 +664,35 @@ function RoleForm({ role, onSave, onCancel }) {
           required={!role}
         />
       </label>
-      <label>Role<input value={roleName} onChange={(event) => setRoleName(event.target.value)} maxLength={80} required /></label>
+      <label>{t('role')}<input value={roleName} onChange={(event) => setRoleName(event.target.value)} maxLength={80} required /></label>
       <fieldset className="role-tab-options">
-        <legend>App tabs</legend>
-        {staffTabs.map(({ label }) => (
-          <label key={label}>
-            <input type="checkbox" checked={tabs.includes(label)} onChange={(event) => toggleTab(label, event.target.checked)} />
-            {label}
+        <legend>{t('appTabs')}</legend>
+        {staffTabs.map(({ permission, labelKey }) => (
+          <label key={permission}>
+            <input type="checkbox" checked={tabs.includes(permission)} onChange={(event) => toggleTab(permission, event.target.checked)} />
+            {t(labelKey)}
           </label>
         ))}
       </fieldset>
       <div className="role-form-actions">
-        <button className="primary-button" type="submit">{role ? 'Save role' : 'Create role'}</button>
-        <button className="text-button" type="button" onClick={onCancel}>Cancel</button>
+        <button className="primary-button" type="submit">{role ? t('saveRole') : t('createRole')}</button>
+        <button className="text-button" type="button" onClick={onCancel}>{t('cancel')}</button>
       </div>
     </form>
   );
 }
 
 function KitchenView({ orders, onStatusChange, onRemove }) {
+  const { t } = useI18n();
   const [activeStatus, setActiveStatus] = useState('submitted');
   const [selectedIds, setSelectedIds] = useState([]);
   const [removal, setRemoval] = useState(null);
   const [removing, setRemoving] = useState(false);
   const statusTabs = [
-    { status: 'submitted', label: 'New order' },
-    { status: 'preparing', label: 'Preparing' },
-    { status: 'ready', label: 'Ready for pickup' },
-    { status: 'served', label: 'Served' },
+    { status: 'submitted', labelKey: 'newOrder' },
+    { status: 'preparing', labelKey: 'preparing' },
+    { status: 'ready', labelKey: 'readyForPickup' },
+    { status: 'served', labelKey: 'served' },
   ];
   const kitchenOrders = orders.filter((order) => !order.kitchen_removed_at
     && statusTabs.some(({ status }) => status === order.status));
@@ -705,11 +718,11 @@ function KitchenView({ orders, onStatusChange, onRemove }) {
   return (
     <section className="workspace">
       <div className="section-title">
-        <div><p className="eyebrow">LIVE ORDER QUEUE</p><h2>Kitchen display</h2></div>
-        <span className="item-count">{kitchenOrders.length} active orders</span>
+        <div><p className="eyebrow">{t('liveOrderQueue')}</p><h2>{t('kitchenDisplay')}</h2></div>
+        <span className="item-count">{kitchenOrders.length} {t('activeOrders')}</span>
       </div>
-      <div className="kitchen-status-tabs" role="tablist" aria-label="Kitchen order statuses">
-        {statusTabs.map(({ status, label }) => (
+      <div className="kitchen-status-tabs" role="tablist" aria-label={t('kitchenOrderStatuses')}>
+        {statusTabs.map(({ status, labelKey }) => (
           <button
             key={status}
             type="button"
@@ -718,7 +731,7 @@ function KitchenView({ orders, onStatusChange, onRemove }) {
             className={activeStatus === status ? 'active' : ''}
             onClick={() => setActiveStatus(status)}
           >
-            {label}<span className="tab-count">{kitchenOrders.filter((order) => order.status === status).length}</span>
+            {t(labelKey)}<span className="tab-count">{kitchenOrders.filter((order) => order.status === status).length}</span>
           </button>
         ))}
       </div>
@@ -730,18 +743,18 @@ function KitchenView({ orders, onStatusChange, onRemove }) {
             disabled={selectedIds.length === 0}
             onClick={() => setRemoval({ all: false, ids: selectedIds })}
           >
-            Remove selected ({selectedIds.length})
+            {t('removeSelected')} ({selectedIds.length})
           </button>
           <button type="button" className="danger-button" onClick={() => setRemoval({ all: true })}>
-            Remove all served
+            {t('removeAllServed')}
           </button>
         </div>
       )}
-      {visibleOrders.length === 0 ? <div className="empty-panel large">No {statusLabels[activeStatus].toLowerCase()} orders.</div> : (
+      {visibleOrders.length === 0 ? <div className="empty-panel large">{t('noOrders', { status: t(statusLabelKeys[activeStatus]).toLowerCase() })}</div> : (
         <div className="kitchen-grid">
           {visibleOrders.map((order) => {
             const nextStatus = { submitted: 'preparing', preparing: 'ready', ready: 'served' }[order.status];
-            const actionLabel = { submitted: 'Start preparing', preparing: 'Mark ready', ready: 'Mark served' }[order.status];
+            const actionLabelKey = { submitted: 'startPreparing', preparing: 'markReady', ready: 'markServed' }[order.status];
             return (
               <article className={`ticket-card ${order.status}`} key={order.id}>
                 {order.status === 'served' && (
@@ -751,15 +764,15 @@ function KitchenView({ orders, onStatusChange, onRemove }) {
                       checked={selectedIds.includes(order.id)}
                       onChange={() => toggleSelected(order.id)}
                     />
-                    Select order #{order.id}
+                    {t('selectOrder')} #{order.id}
                   </label>
                 )}
-                <div className="ticket-top"><span className={`order-status ${order.status}`}>{statusLabels[order.status]}</span><span className="ticket-time">{new Date(order.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></div>
-                <div className="ticket-table">Table {order.table_number}<span>Order #{order.id}</span></div>
-                {order.guest_name && <p className="ticket-guest">Name: {order.guest_name}</p>}
+                <div className="ticket-top"><span className={`order-status ${order.status}`}>{t(statusLabelKeys[order.status])}</span><span className="ticket-time">{new Date(order.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span></div>
+                <div className="ticket-table">{t('table')} {order.table_number}<span>{t('orderNumber')} #{order.id}</span></div>
+                {order.guest_name && <p className="ticket-guest">{t('nameLabel')}: {order.guest_name}</p>}
                 <ul className="ticket-items">{order.items.map((item) => <li key={item.id}><strong>{item.quantity}×</strong><span>{item.item_name}{item.notes && <small>{item.notes}</small>}</span></li>)}</ul>
-                {nextStatus && <button className="primary-button full-width" onClick={() => onStatusChange(order, nextStatus)}>{actionLabel} <span>→</span></button>}
-                {['submitted', 'preparing'].includes(order.status) && <button className="text-button" onClick={() => onStatusChange(order, 'cancelled')}>Cancel order</button>}
+                {nextStatus && <button className="primary-button full-width" onClick={() => onStatusChange(order, nextStatus)}>{t(actionLabelKey)} <span>→</span></button>}
+                {['submitted', 'preparing'].includes(order.status) && <button className="text-button" onClick={() => onStatusChange(order, 'cancelled')}>{t('cancelOrder')}</button>}
               </article>
             );
           })}
@@ -768,12 +781,12 @@ function KitchenView({ orders, onStatusChange, onRemove }) {
       {removal && (
         <div className="removal-dialog-backdrop" role="presentation">
           <div className="removal-dialog" role="dialog" aria-modal="true" aria-labelledby="removal-title">
-            <h3 id="removal-title">Permanently remove served orders?</h3>
-            <p>This cannot be undone. Served order cards will be permanently removed; bills and payment records will remain in the database.</p>
+            <h3 id="removal-title">{t('permanentlyRemoveServed')}</h3>
+            <p>{t('removeServedWarning')}</p>
             <div className="removal-dialog-actions">
-              <button type="button" className="secondary-button" disabled={removing} onClick={() => setRemoval(null)}>Cancel</button>
+              <button type="button" className="secondary-button" disabled={removing} onClick={() => setRemoval(null)}>{t('cancel')}</button>
               <button type="button" className="danger-button" disabled={removing} onClick={confirmRemoval}>
-                {removing ? 'Removing…' : 'Continue'}
+                {removing ? t('removing') : t('continue')}
               </button>
             </div>
           </div>
@@ -784,6 +797,7 @@ function KitchenView({ orders, onStatusChange, onRemove }) {
 }
 
 function MenuManagementView({ menu, onMenuUpdate, onMenuCreate, onMenuArchive, onMenuPermanentRemove }) {
+  const { t } = useI18n();
   const [newItem, setNewItem] = useState({ name: '', category: 'Mains', description: '', price: '' });
   const [formError, setFormError] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -812,19 +826,19 @@ function MenuManagementView({ menu, onMenuUpdate, onMenuCreate, onMenuArchive, o
   return (
     <section className="workspace manage-workspace">
       <div className="section-title">
-        <div><p className="eyebrow">STAFF WORKSPACE</p><h2>Menu management</h2></div>
-        <span className="item-count">{menu.filter((item) => !item.archived).length} active dishes</span>
+        <div><p className="eyebrow">{t('staffWorkspace')}</p><h2>{t('menuManagement')}</h2></div>
+        <span className="item-count">{menu.filter((item) => !item.archived).length} {t('activeDishes')}</span>
       </div>
       <section className="manage-panel menu-management-panel">
-          <div className="panel-heading"><div><h3>Today&apos;s menu</h3><p>Changes are visible to guests right away. Removed dishes are archived for order history.</p></div><button className="secondary-button" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? 'Close' : '＋ Add dish'}</button></div>
+          <div className="panel-heading"><div><h3>{t('todaysMenu')}</h3><p>{t('changesVisible')}</p></div><button className="secondary-button" onClick={() => setMenuOpen(!menuOpen)}>{menuOpen ? t('close') : t('addDish')}</button></div>
           {menuOpen && (
             <form className="add-item-form" onSubmit={submitNewItem}>
-              <label>Dish name<input value={newItem.name} onChange={(event) => setNewItem({ ...newItem, name: event.target.value })} maxLength={80} required /></label>
-              <label>Category<select value={newItem.category} onChange={(event) => setNewItem({ ...newItem, category: event.target.value })}>{categories.filter((item) => item !== 'All').map((item) => <option key={item}>{item}</option>)}</select></label>
-              <label>Description<input value={newItem.description} onChange={(event) => setNewItem({ ...newItem, description: event.target.value })} maxLength={180} /></label>
-              <label>Price (USD)<input type="number" min="0.01" step="0.01" value={newItem.price} onChange={(event) => setNewItem({ ...newItem, price: event.target.value })} required /></label>
+              <label>{t('dishName')}<input value={newItem.name} onChange={(event) => setNewItem({ ...newItem, name: event.target.value })} maxLength={80} required /></label>
+              <label>{t('category')}<select value={newItem.category} onChange={(event) => setNewItem({ ...newItem, category: event.target.value })}>{categories.map((item) => <option key={item}>{t(item.toLowerCase())}</option>)}</select></label>
+              <label>{t('description')}<input value={newItem.description} onChange={(event) => setNewItem({ ...newItem, description: event.target.value })} maxLength={180} /></label>
+              <label>{t('priceUsd')}<input type="number" min="0.01" step="0.01" value={newItem.price} onChange={(event) => setNewItem({ ...newItem, price: event.target.value })} required /></label>
               {formError && <p className="form-error">{formError}</p>}
-              <button className="primary-button" type="submit">Add to menu</button>
+              <button className="primary-button" type="submit">{t('addToMenu')}</button>
             </form>
           )}
           <div className="admin-menu-list">
@@ -853,6 +867,7 @@ function BillManagementView({
   onPayment,
   onError,
 }) {
+  const { t } = useI18n();
   const activeOrders = mergeBillsByTableAndName(
     orders.filter((order) => !['closed', 'cancelled'].includes(order.status)),
   );
@@ -931,10 +946,10 @@ function BillManagementView({
   return (
     <section className="workspace manage-workspace">
       <div className="section-title">
-        <div><p className="eyebrow">STAFF WORKSPACE</p><h2>Bill management</h2></div>
-        <span className="item-count">{activeOrders.length} open bills</span>
+        <div><p className="eyebrow">{t('staffWorkspace')}</p><h2>{t('billManagement')}</h2></div>
+        <span className="item-count">{activeOrders.length} {t('openBillsCount')}</span>
       </div>
-      <div className="bill-subtabs" role="tablist" aria-label="Bill management sections">
+      <div className="bill-subtabs" role="tablist" aria-label={t('billSections')}>
         <button
           id="bill-tab-open"
           className={billTab === 'open' ? 'active' : ''}
@@ -943,7 +958,7 @@ function BillManagementView({
           aria-controls="bill-panel-open"
           onClick={() => setBillTab('open')}
         >
-          Open Bills <span className="tab-count">{activeOrders.length}</span>
+          {t('openBills')} <span className="tab-count">{activeOrders.length}</span>
         </button>
         <button
           id="bill-tab-archive"
@@ -953,7 +968,7 @@ function BillManagementView({
           aria-controls="bill-panel-archive"
           onClick={() => setBillTab('archive')}
         >
-          Archive bills <span className="tab-count">{paidClosedOrders.length + archivedOrders.length}</span>
+          {t('archiveBills')} <span className="tab-count">{paidClosedOrders.length + archivedOrders.length}</span>
         </button>
         <button
           id="bill-tab-print"
@@ -963,43 +978,43 @@ function BillManagementView({
           aria-controls="bill-panel-print"
           onClick={() => setBillTab('print')}
         >
-          Print bills <span className="tab-count">{allBills.length}</span>
+          {t('printBills')} <span className="tab-count">{allBills.length}</span>
         </button>
       </div>
       {billTab === 'open' ? (
         <section id="bill-panel-open" className="manage-panel bills-panel" role="tabpanel" aria-labelledby="bill-tab-open">
-          <div className="panel-heading"><div><h3>Open bills</h3><p>Record payments taken at the table or terminal.</p></div></div>
-          {activeOrders.length === 0 ? <div className="empty-panel">No open bills right now.</div> : (
+          <div className="panel-heading"><div><h3>{t('openBillsHeading')}</h3><p>{t('recordPaymentsDescription')}</p></div></div>
+          {activeOrders.length === 0 ? <div className="empty-panel">{t('noOpenBills')}</div> : (
             <div className="bill-list">
               {activeOrders.map((order) => (
                 <BillCard key={order.id} order={order} onPayment={onPayment} onError={onError} onClose={() => onOrderStatusChange(order, 'closed')} />
               ))}
             </div>
           )}
-          <p className="fine-print bill-disclaimer">Payments are recorded here after being taken at the table or terminal. No card is charged.</p>
+          <p className="fine-print bill-disclaimer">{t('billDisclaimer')}</p>
         </section>
       ) : billTab === 'archive' ? (
         <div id="bill-panel-archive" role="tabpanel" aria-labelledby="bill-tab-archive">
           <section className="manage-panel bill-cleanup-panel">
             <div className="panel-heading">
-              <div><h3>Paid bills ready to archive</h3><p>Only closed, fully paid bills can be archived. Archived bills remain available below.</p></div>
+              <div><h3>{t('paidBillsReady')}</h3><p>{t('archivePaidDescription')}</p></div>
               <button
                 className="secondary-button"
                 disabled={archivingAll || paidClosedOrders.length === 0}
                 onClick={archiveAllPaidOrders}
               >
-                {archivingAll ? 'Archiving…' : `Archive all (${paidClosedOrders.length})`}
+                {archivingAll ? t('archiving') : `${t('archiveAll')} (${paidClosedOrders.length})`}
               </button>
             </div>
             {paidClosedOrders.length === 0 ? (
-              <div className="empty-panel">No closed, fully paid bills to archive.</div>
+              <div className="empty-panel">{t('noPaidBills')}</div>
             ) : (
               <div className="archived-bill-list">
                 {paidClosedOrders.map((order) => (
                   <BillHistoryRow
                     key={order.id}
                     order={order}
-                    actionLabel="Archive"
+                    actionLabel={t('archive')}
                     busy={pendingArchiveId === order.id}
                     onAction={() => setOrderArchived(order, true)}
                   />
@@ -1009,7 +1024,7 @@ function BillManagementView({
           </section>
           <section className="manage-panel archived-bills-panel">
             <div className="panel-heading">
-              <div><h3>Archived bill history</h3><p>{archivedOrders.length} archived bills · records can be permanently removed</p></div>
+              <div><h3>{t('archivedBillHistory')}</h3><p>{archivedOrders.length} {t('archivedRecordsDescription')}</p></div>
               {archivedOrders.length > 0 && (
                 <div className="permanent-removal-actions">
                   <button
@@ -1017,27 +1032,27 @@ function BillManagementView({
                     disabled={removing}
                     onClick={() => setRemoval({ all: true })}
                   >
-                    Remove all permanently
+                    {t('removeAllPermanently')}
                   </button>
                   <button
                     className="danger-button"
                     disabled={removing || selectedArchivedIds.length === 0}
                     onClick={() => setRemoval({ all: false, ids: selectedArchivedIds })}
                   >
-                    Remove selected permanently ({selectedArchivedIds.length})
+                    {t('removeSelectedPermanently')} ({selectedArchivedIds.length})
                   </button>
                 </div>
               )}
             </div>
             {archivedOrders.length === 0 ? (
-              <div className="empty-panel">Archived bills will appear here.</div>
+              <div className="empty-panel">{t('archivedBillsAppear')}</div>
             ) : (
               <div className="archived-bill-list">
                 {archivedOrders.map((order) => (
                   <BillHistoryRow
                     key={order.id}
                     order={order}
-                    actionLabel="Restore"
+                    actionLabel={t('restore')}
                     busy={pendingArchiveId === order.id}
                     onAction={() => setOrderArchived(order, false)}
                     selectable
@@ -1053,14 +1068,14 @@ function BillManagementView({
       ) : (
         <section id="bill-panel-print" className="manage-panel print-bills-panel" role="tabpanel" aria-labelledby="bill-tab-print">
           <div className="panel-heading">
-            <div><h3>Print bills</h3><p>Download bills from any status as PDF files.</p></div>
+            <div><h3>{t('printBills')}</h3><p>{t('printBillsDescription')}</p></div>
             <div className="print-bill-actions">
-              <button className="secondary-button" disabled={allBills.length === 0} onClick={() => printBills(false)}>Print all ({allBills.length})</button>
-              <button className="primary-button" disabled={selectedPrintIds.length === 0} onClick={() => printBills(true)}>Print selected ({selectedPrintIds.length})</button>
+              <button className="secondary-button" disabled={allBills.length === 0} onClick={() => printBills(false)}>{t('printAll')} ({allBills.length})</button>
+              <button className="primary-button" disabled={selectedPrintIds.length === 0} onClick={() => printBills(true)}>{t('printSelected')} ({selectedPrintIds.length})</button>
             </div>
           </div>
           {allBills.length === 0 ? (
-            <div className="empty-panel">No bills available to print.</div>
+            <div className="empty-panel">{t('noBillsPrint')}</div>
           ) : (
             <div className="archived-bill-list">
               {allBills.map((order) => (
@@ -1068,7 +1083,7 @@ function BillManagementView({
                   <label className="archived-bill-select">
                     <input type="checkbox" checked={selectedPrintIds.includes(order.id)} onChange={() => toggleSelectedPrint(order.id)} aria-label={`Select bill #${order.id} for printing`} />
                   </label>
-                  <div><strong>Table {order.table_number} · Bill #{order.id}</strong>{order.guest_name && <span>Name: {order.guest_name}</span>}<span>{statusLabels[order.status] || order.status}</span></div>
+                  <div><strong>{t('table')} {order.table_number} · {t('bill')} #{order.id}</strong>{order.guest_name && <span>{t('nameLabel')}: {order.guest_name}</span>}<span>{t(statusLabelKeys[order.status]) || order.status}</span></div>
                   <strong>{formatMoney(order.totalCents)}</strong>
                 </div>
               ))}
@@ -1079,12 +1094,12 @@ function BillManagementView({
       {removal && (
         <div className="removal-dialog-backdrop" role="presentation">
           <div className="removal-dialog" role="dialog" aria-modal="true" aria-labelledby="permanent-bill-removal-title">
-            <h3 id="permanent-bill-removal-title">Permanently remove archived bills?</h3>
-            <p>This cannot be undone. The bills and all related orders, items, payments, and payment allocations will be permanently removed.</p>
+            <h3 id="permanent-bill-removal-title">{t('permanentlyRemoveBills')}</h3>
+            <p>{t('removeBillsWarning')}</p>
             <div className="removal-dialog-actions">
-              <button type="button" className="secondary-button" disabled={removing} onClick={() => setRemoval(null)}>Cancel</button>
+              <button type="button" className="secondary-button" disabled={removing} onClick={() => setRemoval(null)}>{t('cancel')}</button>
               <button type="button" className="danger-button" disabled={removing} onClick={confirmPermanentRemoval}>
-                {removing ? 'Removing…' : 'Continue'}
+                {removing ? t('removing') : t('continue')}
               </button>
             </div>
           </div>
@@ -1095,6 +1110,7 @@ function BillManagementView({
 }
 
 function BillHistoryRow({ order, actionLabel, busy, onAction, selectable = false, selected = false, onSelect, onPermanentRemove }) {
+  const { t } = useI18n();
   return (
     <div className={`archived-bill-row ${selectable ? 'selectable' : ''}`}>
       {selectable && (
@@ -1110,17 +1126,18 @@ function BillHistoryRow({ order, actionLabel, busy, onAction, selectable = false
       <strong>{formatMoney(order.totalCents)}</strong>
       {selectable ? (
         <div className="archived-bill-actions">
-          <button className="secondary-button" disabled={busy} onClick={onAction}>{busy ? 'Saving…' : actionLabel}</button>
-          <button className="danger-button" onClick={onPermanentRemove}>Remove permanently</button>
+          <button className="secondary-button" disabled={busy} onClick={onAction}>{busy ? t('saving') : actionLabel}</button>
+          <button className="danger-button" onClick={onPermanentRemove}>{t('removePermanently')}</button>
         </div>
       ) : (
-        <button className="secondary-button" disabled={busy} onClick={onAction}>{busy ? 'Saving…' : actionLabel}</button>
+        <button className="secondary-button" disabled={busy} onClick={onAction}>{busy ? t('saving') : actionLabel}</button>
       )}
     </div>
   );
 }
 
 function MenuAdminRow({ item, onUpdate, onArchive, onPermanentRemove }) {
+  const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [confirmPermanentRemoval, setConfirmPermanentRemoval] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -1154,41 +1171,41 @@ function MenuAdminRow({ item, onUpdate, onArchive, onPermanentRemove }) {
   if (editing) {
     return (
       <form className="menu-edit-form" onSubmit={save}>
-        <input aria-label="Dish name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required maxLength={80} />
-        <select aria-label="Dish category" value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })}>{categories.filter((name) => name !== 'All').map((name) => <option key={name}>{name}</option>)}</select>
-        <input aria-label="Dish description" value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} maxLength={180} />
-        <input aria-label="Dish price in USD" type="number" min="0.01" step="0.01" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} required />
-        <div><button className="secondary-button" type="submit">Save changes</button><button className="text-button" type="button" onClick={() => setEditing(false)}>Cancel</button></div>
+        <input aria-label={t('dishNameAria')} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} required maxLength={80} />
+        <select aria-label={t('dishCategoryAria')} value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value })}>{categories.map((name) => <option key={name}>{t(name.toLowerCase())}</option>)}</select>
+        <input aria-label={t('dishDescriptionAria')} value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} maxLength={180} />
+        <input aria-label={t('dishPriceAria')} type="number" min="0.01" step="0.01" value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value })} required />
+        <div><button className="secondary-button" type="submit">{t('saveChanges')}</button><button className="text-button" type="button" onClick={() => setEditing(false)}>{t('cancel')}</button></div>
       </form>
     );
   }
 
   return (
     <div className={`admin-menu-row ${item.available ? '' : 'unavailable'} ${item.archived ? 'archived' : ''}`}>
-      <div className="admin-menu-info"><strong>{item.name}</strong><span>{item.category} · {formatMoney(item.price_cents)}{item.archived ? ' · Archived' : ''}</span></div>
+    <div className="admin-menu-info"><strong>{item.name}</strong><span>{['Starters','Mains','Desserts','Drinks'].includes(item.category) ? t(item.category.toLowerCase()) : item.category} · {formatMoney(item.price_cents)}{item.archived ? ` · ${t('archived')}` : ''}</span></div>
       <div className="admin-menu-actions">
         {item.archived ? (
           <>
-            <button className="secondary-button" onClick={() => onUpdate(item, { archived: false })}>Restore</button>
-            <button className="danger-button" onClick={() => setConfirmPermanentRemoval(true)}>Delete permanently</button>
+            <button className="secondary-button" onClick={() => onUpdate(item, { archived: false })}>{t('restore')}</button>
+            <button className="danger-button" onClick={() => setConfirmPermanentRemoval(true)}>{t('deletePermanently')}</button>
           </>
         ) : (
           <>
-            <button className="text-button" onClick={() => setEditing(true)}>Edit</button>
-            <button className={`availability-toggle ${item.available ? 'available' : ''}`} onClick={() => onUpdate(item, { available: !item.available })}>{item.available ? 'Available' : 'Sold out'}</button>
-            <button className="archive-button" aria-label={`Remove ${item.name} from the menu`} onClick={() => onArchive(item)}>Remove</button>
-            <button className="danger-button" onClick={() => setConfirmPermanentRemoval(true)}>Delete permanently</button>
+            <button className="text-button" onClick={() => setEditing(true)}>{t('edit')}</button>
+            <button className={`availability-toggle ${item.available ? 'available' : ''}`} onClick={() => onUpdate(item, { available: !item.available })}>{item.available ? t('available') : t('soldOut')}</button>
+            <button className="archive-button" aria-label={t('removeFromMenu', { item: item.name })} onClick={() => onArchive(item)}>{t('remove')}</button>
+            <button className="danger-button" onClick={() => setConfirmPermanentRemoval(true)}>{t('deletePermanently')}</button>
           </>
         )}
       </div>
       {confirmPermanentRemoval && (
         <div className="removal-dialog-backdrop" role="presentation">
           <div className="removal-dialog" role="dialog" aria-modal="true" aria-labelledby={`permanent-dish-removal-${item.id}`}>
-            <h3 id={`permanent-dish-removal-${item.id}`}>Permanently remove {item.name}?</h3>
-            <p>This cannot be undone. The dish will be permanently deleted from the menu.</p>
+            <h3 id={`permanent-dish-removal-${item.id}`}>{t('permanentlyRemoveDish', { item: item.name })}</h3>
+            <p>{t('removeDishWarning')}</p>
             <div className="removal-dialog-actions">
-              <button type="button" className="secondary-button" disabled={removing} onClick={() => setConfirmPermanentRemoval(false)}>Cancel</button>
-              <button type="button" className="danger-button" disabled={removing} onClick={permanentlyRemove}>{removing ? 'Removing…' : 'Delete permanently'}</button>
+              <button type="button" className="secondary-button" disabled={removing} onClick={() => setConfirmPermanentRemoval(false)}>{t('cancel')}</button>
+              <button type="button" className="danger-button" disabled={removing} onClick={permanentlyRemove}>{removing ? t('removing') : t('deletePermanently')}</button>
             </div>
           </div>
         </div>
@@ -1198,6 +1215,7 @@ function MenuAdminRow({ item, onUpdate, onArchive, onPermanentRemove }) {
 }
 
 function BillCard({ order, onPayment, onError, onClose }) {
+  const { t } = useI18n();
   const [method, setMethod] = useState('cash');
   const [amount, setAmount] = useState('');
   const [splitCount, setSplitCount] = useState('2');
@@ -1230,40 +1248,40 @@ function BillCard({ order, onPayment, onError, onClose }) {
 
   return (
     <article className="bill-card">
-      <div className="bill-heading"><div><strong>Table {order.table_number}</strong>{order.guest_name && <span className="bill-guest">Name: {order.guest_name}</span>}<span>Order #{order.id} · {statusLabels[order.status]}</span></div><strong>{formatMoney(order.dueCents)}<small> due</small></strong></div>
+      <div className="bill-heading"><div><strong>{t('table')} {order.table_number}</strong>{order.guest_name && <span className="bill-guest">{t('nameLabel')}: {order.guest_name}</span>}<span>{t('orderNumber')} #{order.id} · {t(statusLabelKeys[order.status])}</span></div><strong>{formatMoney(order.dueCents)}<small> {t('due')}</small></strong></div>
       <div className="bill-lines">
         {order.items.map((item) => (
           <label className="bill-line" key={item.id}>
-            <span>{item.quantity}× {item.item_name}<small>{formatMoney(item.total_cents - item.paid_cents)} remaining</small></span>
-            {item.total_cents > item.paid_cents && <input type="checkbox" checked={selectedItems.includes(item.id)} onChange={(event) => setSelectedItems((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} aria-label={`Select ${item.item_name} for payment`} />}
+            <span>{item.quantity}× {item.item_name}<small>{formatMoney(item.total_cents - item.paid_cents)} {t('remaining')}</small></span>
+            {item.total_cents > item.paid_cents && <input type="checkbox" checked={selectedItems.includes(item.id)} onChange={(event) => setSelectedItems((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))} aria-label={t('selectForPayment', { item: item.item_name })} />}
           </label>
         ))}
       </div>
-      <div className="bill-totals"><span>Total {formatMoney(order.totalCents)}</span><span>Paid {formatMoney(order.paidCents)}</span></div>
+      <div className="bill-totals"><span>{t('total')} {formatMoney(order.totalCents)}</span><span>{t('paid')} {formatMoney(order.paidCents)}</span></div>
       {order.dueCents > 0 ? (
         <div className="bill-actions">
-          <label className="field-label" htmlFor={`method-${order.id}`}>Payment recorded as</label>
+          <label className="field-label" htmlFor={`method-${order.id}`}>{t('paymentRecordedAs')}</label>
           <select id={`method-${order.id}`} value={method} onChange={(event) => setMethod(event.target.value)}>
-            <option value="cash">Cash</option><option value="card_terminal">Card on external terminal</option><option value="other">Other external payment</option>
+            <option value="cash">{t('cash')}</option><option value="card_terminal">{t('cardExternal')}</option><option value="other">{t('otherExternal')}</option>
           </select>
-          <button className="primary-button full-width" disabled={busy} onClick={() => record([{ amountCents: order.dueCents }])}>Pay all items in ticket · {formatMoney(order.dueCents)}</button>
+          <button className="primary-button full-width" disabled={busy} onClick={() => record([{ amountCents: order.dueCents }])}>{t('payAll')} · {formatMoney(order.dueCents)}</button>
           <div className="split-tools">
             <div className="split-row">
-              <label htmlFor={`split-${order.id}`}>Split evenly</label>
+              <label htmlFor={`split-${order.id}`}>{t('splitEvenly')}</label>
               <input id={`split-${order.id}`} type="number" min="2" max="20" value={splitCount} onChange={(event) => setSplitCount(event.target.value)} />
-              <button className="secondary-button" disabled={busy || !Number.isInteger(Number(splitCount)) || Number(splitCount) < 2 || Number(splitCount) > 20} onClick={() => record(evenShares(order.dueCents, Number(splitCount)))}>Record {splitCount || 0} shares</button>
+              <button className="secondary-button" disabled={busy || !Number.isInteger(Number(splitCount)) || Number(splitCount) < 2 || Number(splitCount) > 20} onClick={() => record(evenShares(order.dueCents, Number(splitCount)))}>{t('recordShares', { count: splitCount || 0 })}</button>
             </div>
             <div className="split-row amount-row">
-              <label htmlFor={`amount-${order.id}`}>Custom amount</label>
+              <label htmlFor={`amount-${order.id}`}>{t('customAmount')}</label>
               <input id={`amount-${order.id}`} type="number" min="0.01" max={(order.dueCents / 100).toFixed(2)} step="0.01" placeholder="0.00" value={amount} onChange={(event) => setAmount(event.target.value)} />
-              <button className="secondary-button" disabled={busy || !amount || Number(amount) <= 0 || Math.round(Number(amount) * 100) > order.dueCents} onClick={() => record([{ amountCents: Math.round(Number(amount) * 100) }])}>Record amount</button>
+              <button className="secondary-button" disabled={busy || !amount || Number(amount) <= 0 || Math.round(Number(amount) * 100) > order.dueCents} onClick={() => record([{ amountCents: Math.round(Number(amount) * 100) }])}>{t('recordAmount')}</button>
             </div>
-            <button className="secondary-button" disabled={busy || !selectedItems.length} onClick={() => record([{ itemIds: selectedItems }])}>Pay selected items in ticket · {formatMoney(selectedTotal)}</button>
+            <button className="secondary-button" disabled={busy || !selectedItems.length} onClick={() => record([{ itemIds: selectedItems }])}>{t('paySelected')} · {formatMoney(selectedTotal)}</button>
           </div>
         </div>
-      ) : <div className="paid-message">✓ Fully paid</div>}
-      {order.payments.length > 0 && <details className="payment-history"><summary>Payment history ({order.payments.length})</summary>{order.payments.map((payment) => <div key={payment.id}><span>{new Date(payment.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · {payment.method.replace('_', ' ')}</span><strong>{formatMoney(payment.amount_cents)}</strong></div>)}</details>}
-      {order.status === 'served' && order.dueCents === 0 && <button className="text-button close-order" onClick={onClose}>Close paid order</button>}
+      ) : <div className="paid-message">✓ {t('fullyPaid')}</div>}
+      {order.payments.length > 0 && <details className="payment-history"><summary>{t('paymentHistory')} ({order.payments.length})</summary>{order.payments.map((payment) => <div key={payment.id}><span>{new Date(payment.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · {payment.method.replace('_', ' ')}</span><strong>{formatMoney(payment.amount_cents)}</strong></div>)}</details>}
+      {order.status === 'served' && order.dueCents === 0 && <button className="text-button close-order" onClick={onClose}>{t('closePaidOrder')}</button>}
     </article>
   );
 }
